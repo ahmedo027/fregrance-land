@@ -1,4 +1,5 @@
-import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import Hero3D from './Hero3D'
 import ProductsAdminV2 from './ProductsAdmin'
 import AccountantTest from './AccountantTest'
 import { roundAed, shippingFeeForCountry } from './pricing'
@@ -285,35 +286,46 @@ export default function App() {
     setOrders(current => current.map(order => order.id === updated.id ? updated : order))
   }
 
-  return <div className="app-shell">
-    <Header view={view} cartCount={cartCount} adminMode={adminMode} accountantEnabled={accountantEnabled === true} onNavigate={navigate} onLogout={logoutAdmin} />
-    {view === 'shop' && <Shop products={activeProducts} categories={categories} onProduct={openProduct} onNavigate={navigate} />}
-    {view === 'cart' && <Cart products={products} categories={categories} cart={cart} total={cartTotal} onUpdate={updateLine} onNavigate={navigate} onSubmit={submitOrder} busy={checkoutBusy} error={checkoutError} cashOrderId={cashOrderId} />}
-    {view === 'orders' && adminMode && <Orders orders={orders} products={products} onStatus={updateOrderStatus} onCashPayment={confirmCashPayment} />}
-    {view === 'products' && adminMode && <ProductsAdminV2 products={products} categories={categories} onSave={saveProduct} onDelete={deleteProduct} onSaveCategory={saveCategory} onDeleteCategory={deleteCategory} />}
-    {view === 'accountant' && adminMode && accountantEnabled && <AccountantTest products={products} />}
-    {view === 'admin' && !adminMode && <AdminLocked onSignIn={() => { setAuthError(''); setShowLogin(true) }} />}
-    {(view === 'orders' || view === 'products' || view === 'accountant') && !adminMode && <AdminRouteGuard onNavigate={navigate} />}
+  const studioView = adminMode && (view === 'orders' || view === 'products' || view === 'accountant')
+
+  return <div className={studioView ? 'app-shell is-studio' : 'app-shell'}>
+    {studioView ? <AdminShell view={view} accountantEnabled={accountantEnabled === true} pendingCount={orders.filter(order => order.status === 'Pending').length} onNavigate={navigate} onLogout={logoutAdmin}>
+      {view === 'orders' && <Orders orders={orders} products={products} onStatus={updateOrderStatus} onCashPayment={confirmCashPayment} />}
+      {view === 'products' && <ProductsAdminV2 products={products} categories={categories} onSave={saveProduct} onDelete={deleteProduct} onSaveCategory={saveCategory} onDeleteCategory={deleteCategory} />}
+      {view === 'accountant' && accountantEnabled && <AccountantTest products={products} />}
+    </AdminShell> : <>
+      <Header view={view} cartCount={cartCount} adminMode={adminMode} onNavigate={navigate} />
+      {view === 'shop' && <Shop products={activeProducts} categories={categories} onProduct={openProduct} onNavigate={navigate} />}
+      {view === 'cart' && <Cart products={products} categories={categories} cart={cart} total={cartTotal} onUpdate={updateLine} onNavigate={navigate} onSubmit={submitOrder} busy={checkoutBusy} error={checkoutError} cashOrderId={cashOrderId} />}
+      {view === 'admin' && !adminMode && <AdminLocked onSignIn={() => { setAuthError(''); setShowLogin(true) }} />}
+      {(view === 'orders' || view === 'products' || view === 'accountant') && !adminMode && <AdminRouteGuard onNavigate={navigate} />}
+    </>}
     {showLogin && view === 'admin' && <AdminLogin onClose={() => setShowLogin(false)} onLogin={loginAdmin} error={authError} />}
     {activeProduct && <ProductModal product={activeProduct} categories={categories} selectedSize={selectedSize} selectedQuantity={selectedQuantity} onSize={setSelectedSize} onQuantity={setSelectedQuantity} onClose={() => setActiveProduct(null)} onAdd={() => addToCart(activeProduct.id, selectedSize, selectedQuantity)} />}
     {notice && <div className="toast"><span className="toast-icon">{icon('check')}</span>{notice}</div>}
   </div>
 }
 
-function Header({ view, cartCount, adminMode, accountantEnabled, onNavigate, onLogout }: { view: View; cartCount: number; adminMode: boolean; accountantEnabled: boolean; onNavigate: (view: View) => void; onLogout: () => void }) {
-  const [mobileOpen, setMobileOpen] = useState(false)
-  const nav = (next: View) => { onNavigate(next); setMobileOpen(false) }
-  return <header className="site-header">
-    <div className="header-inner">
-      <button className="brand" onClick={() => nav('shop')} aria-label="Go to Fragrance Land home"><img src={logo} alt="Fragrance Land" /></button>
-      <div className="mobile-actions"><button className="mobile-cart" onClick={() => nav('cart')} aria-label={`Your cart ${cartCount}`}>{icon('bag')}<span className="cart-count">{cartCount}</span></button>{adminMode && <button className="mobile-menu" onClick={() => setMobileOpen(open => !open)} aria-label="Toggle admin menu" aria-expanded={mobileOpen}>{icon('menu')}</button>}</div>
-      <nav className={mobileOpen ? 'main-nav open' : 'main-nav'}>
-        <button className={view === 'shop' ? 'nav-link active' : 'nav-link'} onClick={() => nav('shop')}>Shop perfumes</button>
-        <button className={view === 'cart' ? 'nav-link cart-nav active' : 'nav-link cart-nav'} onClick={() => nav('cart')} aria-label={`Your cart ${cartCount}`}>{icon('bag')}<span className="cart-count">{cartCount}</span></button>
-        {adminMode && <><span className="nav-divider" /><button className={view === 'orders' ? 'nav-link admin-link active' : 'nav-link admin-link'} onClick={() => nav('orders')}>Orders</button><button className={view === 'products' ? 'nav-link admin-link active' : 'nav-link admin-link'} onClick={() => nav('products')}>Products</button>{accountantEnabled && <button className={view === 'accountant' ? 'nav-link admin-link active' : 'nav-link admin-link'} onClick={() => nav('accountant')}>Accountant</button>}</>}
-        {adminMode && <button className="admin-toggle" onClick={onLogout}>Exit admin</button>}
-      </nav>
-    </div>
+const prefersReducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function Header({ view, cartCount, adminMode, onNavigate }: { view: View; cartCount: number; adminMode: boolean; onNavigate: (view: View) => void }) {
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 40)
+    onScroll(); window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+  const goCollection = () => {
+    if (view === 'shop') document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })
+    else { onNavigate('shop'); window.setTimeout(() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }), 120) }
+  }
+  return <header className={scrolled ? 'site-header scrolled' : 'site-header'}>
+    <button className="brand" onClick={() => onNavigate('shop')} aria-label="Go to Fragrance Land home"><img src={logo} alt="Fragrance Land" /></button>
+    <nav className="main-nav" aria-label="Primary">
+      <button className="nav-link hide-sm" onClick={goCollection}>Shop perfumes</button>
+      {adminMode && <button className="nav-link studio-link" onClick={() => onNavigate('orders')}>{icon('sparkle')}<span>Studio</span></button>}
+      <button className={view === 'cart' ? 'cart-pill active' : 'cart-pill'} onClick={() => onNavigate('cart')} aria-label={`Your cart, ${cartCount} items`}>{icon('bag')}<span className="cart-label">Cart</span><span className="cart-count">{cartCount}</span></button>
+    </nav>
   </header>
 }
 
@@ -322,22 +334,213 @@ function Shop({ products, categories, onProduct, onNavigate }: { products: Produ
   const [category, setCategory] = useState('all')
   const visibleCategories = categories.filter(item => products.some(product => product.category === item.id))
   const filtered = products.filter(product => (category === 'all' || product.category === category) && `${product.name} ${product.subtitle} ${product.notes.join(' ')}`.toLowerCase().includes(query.toLowerCase()))
-  return <main>
-    <section className="hero section-wrap">
-      <div className="hero-copy"><p className="eyebrow">Fragrance, beautifully composed</p><h1>Find the scent<br /><em>that feels like you.</em></h1><p className="hero-description">Thoughtfully blended fragrances for every version of your day. Explore a considered collection of modern signatures.</p><button className="button button-dark" onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>Explore the collection {icon('arrow')}</button></div>
-      <div className="hero-art"><div className="hero-orb orb-one" /><div className="hero-orb orb-two" /><div className="hero-bottle"><span className="bottle-cap" /><span className="bottle-label">FL<br /><small>NO. 01</small></span></div><div className="hero-caption">A little ritual<br /><strong>for every day.</strong></div></div>
+  useReveal()
+  return <main className="shop">
+    <section className="hero" aria-label="Introduction">
+      <Hero3D />
+      <div className="wrap hero-inner">
+        <div className="hero-copy">
+          <p className="eyebrow">Fragrance, beautifully composed</p>
+          <h1>Find the scent <em>that feels like you.</em></h1>
+          <p className="hero-description">Thoughtfully blended fragrances for every version of your day. Explore a considered collection of modern signatures.</p>
+          <div className="cta-row">
+            <button className="button button-glow" onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>Explore the collection {icon('arrow')}</button>
+            <button className="button button-ghost" onClick={() => onNavigate('cart')}>View your cart</button>
+          </div>
+        </div>
+      </div>
+      <div className="hero-meta"><b>No. 01</b>A little ritual<br />for every day.</div>
+      <div className="scroll-hint" aria-hidden="true" />
     </section>
-    <section id="collection" className="collection section-wrap"><div className="section-heading"><div><p className="eyebrow">The collection</p><h2>Made to be remembered.</h2></div><button className="text-button" onClick={() => onNavigate('cart')}>View your cart {icon('arrow')}</button></div>
-      <div className="catalog-tools"><div className="search-field">{icon('search')}<input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by scent or note" aria-label="Search products" /></div><div className="category-tabs"><button className={category === 'all' ? 'category-tab active' : 'category-tab'} onClick={() => setCategory('all')}>All · الكل</button>{visibleCategories.map(item => <button key={item.id} className={category === item.id ? 'category-tab active' : 'category-tab'} onClick={() => setCategory(item.id)}>{categoryLabel(item.id, categories)}</button>)}</div></div>
+
+    <Marquee categories={visibleCategories} />
+
+    {products.length > 0 && <Signatures products={products.slice(0, 6)} categories={categories} onProduct={onProduct} />}
+
+    <section id="collection" className="collection wrap">
+      <div className="section-heading reveal">
+        <div><p className="eyebrow">The collection</p><h2>Made to be <em>remembered.</em></h2></div>
+        <div className="search-field">{icon('search')}<input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by scent or note" aria-label="Search products" /></div>
+      </div>
+      <div className="category-tabs" role="group" aria-label="Filter by category">
+        <button className={category === 'all' ? 'category-tab active' : 'category-tab'} aria-pressed={category === 'all'} onClick={() => setCategory('all')}>All <span dir="rtl">الكل</span></button>
+        {visibleCategories.map(item => <button key={item.id} className={category === item.id ? 'category-tab active' : 'category-tab'} aria-pressed={category === item.id} onClick={() => setCategory(item.id)}>{item.nameEn} <span dir="rtl">{item.nameAr}</span></button>)}
+      </div>
       <div className="product-grid">{filtered.map(product => <ProductCard key={product.id} product={product} categoryText={categoryLabel(product.category, categories)} onClick={() => onProduct(product)} />)}</div>
       {!filtered.length && <div className="empty-state"><span>{icon('sparkle')}</span><h3>{products.length ? 'No scents found.' : 'The collection is being prepared.'}</h3><p>{products.length ? 'Try a different name, note or category.' : 'New fragrances will appear here as the admin adds them.'}</p></div>}
     </section>
-    <section className="brand-story section-wrap"><div className="story-mark">{icon('sparkle')}</div><div><p className="eyebrow">The Fragrance Land point of view</p><h2>Small rituals.<br /><em>Beautifully yours.</em></h2></div><p>We believe fragrance should feel personal, never precious. Every blend is made to meet you where you are — and stay with you a little longer.</p></section>
+
+    <Anatomy />
+
+    <section className="brand-story" aria-labelledby="story-title">
+      <div className="story-orb" aria-hidden="true" />
+      <div className="wrap reveal">
+        <p className="eyebrow">The Fragrance Land point of view</p>
+        <h2 id="story-title">Small rituals.<br /><em>Beautifully yours.</em></h2>
+        <p>We believe fragrance should feel personal, never precious. Every blend is made to meet you where you are — and stay with you a little longer.</p>
+        <button className="button button-glow" onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>Shop perfumes {icon('arrow')}</button>
+      </div>
+    </section>
     <Footer />
   </main>
 }
 
-function ProductCard({ product, categoryText, onClick }: { product: Product; categoryText: string; onClick: () => void }) { return <button className="product-card" onClick={onClick}><div className="product-visual" style={{ '--accent': product.accent } as CSSProperties}><img src={product.images[0]} alt={product.name} loading="lazy" /><span className="product-tag">{categoryText}</span>{product.discountPercent > 0 && <span className="discount-badge">-{product.discountPercent}%</span>}<span className="quick-view">Quick view {icon('arrow')}</span></div><div className="product-card-meta"><div><h3>{product.name}</h3><p>{product.subtitle}</p></div><strong className={product.discountPercent > 0 ? 'has-sale' : ''}>{priceMarkup(product)}</strong></div></button> }
+/** Fades sections up as they scroll into view. */
+function useReveal() {
+  useEffect(() => {
+    const io = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('in'); io.unobserve(entry.target) } }), { threshold: 0.15 })
+    const observe = () => document.querySelectorAll('.reveal:not(.in)').forEach(element => io.observe(element))
+    observe()
+    const mo = new MutationObserver(observe); mo.observe(document.body, { childList: true, subtree: true })
+    return () => { io.disconnect(); mo.disconnect() }
+  }, [])
+}
+
+function Marquee({ categories }: { categories: Category[] }) {
+  const words = categories.length ? categories.flatMap(item => [{ text: item.nameEn, ar: false }, { text: item.nameAr, ar: true }]) : [{ text: 'Fragrance', ar: false }, { text: 'عطور', ar: true }]
+  const row = [...words, { text: 'Dubai · UAE', ar: false }]
+  return <div className="marquee" aria-hidden="true"><div className="marquee-track">
+    {[...row, ...row].map((word, index) => <span key={index} className={word.ar ? 'ar' : ''}>{word.text}</span>)}
+  </div></div>
+}
+
+/** 3D coverflow of signature scents — adapted from the 21st.dev "3D Coverflow Carousel". */
+function Signatures({ products, categories, onProduct }: { products: Product[]; categories: Category[]; onProduct: (product: Product) => void }) {
+  const [current, setCurrent] = useState(0)
+  const hovering = useRef(false)
+  const touchX = useRef(0)
+  const total = products.length
+  const go = (index: number) => setCurrent((index + total) % total)
+
+  useEffect(() => {
+    if (total < 2 || prefersReducedMotion()) return
+    const timer = window.setInterval(() => { if (!hovering.current && !document.hidden) setCurrent(value => (value + 1) % total) }, 5000)
+    return () => window.clearInterval(timer)
+  }, [total])
+
+  function slideStyle(index: number): CSSProperties {
+    const offset = (index - current + total) % total
+    if (offset === 0) return { transform: 'translateX(0) translateZ(60px) scale(1)', opacity: 1, zIndex: 30, filter: 'none' }
+    if (offset === 1) return { transform: 'translateX(var(--x1)) scale(.84) rotateY(-28deg)', opacity: .7, zIndex: 20, filter: 'brightness(.7)' }
+    if (offset === total - 1) return { transform: 'translateX(calc(var(--x1) * -1)) scale(.84) rotateY(28deg)', opacity: .7, zIndex: 20, filter: 'brightness(.7)' }
+    if (offset === 2) return { transform: 'translateX(var(--x2)) translateZ(-120px) scale(.68) rotateY(-40deg)', opacity: .35, zIndex: 10, filter: 'brightness(.5) blur(1px)' }
+    if (offset === total - 2) return { transform: 'translateX(calc(var(--x2) * -1)) translateZ(-120px) scale(.68) rotateY(40deg)', opacity: .35, zIndex: 10, filter: 'brightness(.5) blur(1px)' }
+    return { transform: 'translateX(0) scale(.4)', opacity: 0, zIndex: 0, pointerEvents: 'none' }
+  }
+
+  return <section className="signatures" aria-roledescription="carousel" aria-label="Signature scents"
+    onPointerEnter={() => { hovering.current = true }} onPointerLeave={() => { hovering.current = false }}
+    onKeyDown={event => { if (event.key === 'ArrowLeft') go(current - 1); if (event.key === 'ArrowRight') go(current + 1) }}>
+    <div className="cf-ambience" aria-hidden="true">{products.map((product, index) => <img key={product.id} src={product.images[0]} alt="" className={index === current ? 'on' : ''} />)}</div>
+    <div className="wrap reveal"><div className="cf-label"><i /><p className="eyebrow">Signatures</p><i /></div><h2>Our signature <em>scents.</em></h2></div>
+    <div className="cf-stage" onTouchStart={event => { touchX.current = event.touches[0].clientX }} onTouchEnd={event => { const delta = event.changedTouches[0].clientX - touchX.current; if (Math.abs(delta) > 45) go(current + (delta < 0 ? 1 : -1)) }}>
+      {products.map((product, index) => {
+        const isCurrent = index === current
+        return <div key={product.id} className={isCurrent ? 'cf-item current' : 'cf-item'} style={slideStyle(index)} role="group" aria-roledescription="slide" aria-label={`${index + 1} of ${total}: ${product.name}`} aria-hidden={!isCurrent} onClick={() => { if (!isCurrent) go(index) }}>
+          <img src={product.images[0]} alt={product.name} />
+          <div className="cf-body">
+            <span className="cf-tag">{categoryLabel(product.category, categories)}</span>
+            <div>
+              <h3>{product.name}</h3>
+              <div className="cf-rule" />
+              <p>{product.subtitle}</p>
+              <div className="cf-price">{priceMarkup(product)}</div>
+              <button className="button button-glow" tabIndex={isCurrent ? 0 : -1} onClick={event => { event.stopPropagation(); onProduct(product) }}>{product.stock < 1 ? 'View details' : 'Choose size'} {icon('arrow')}</button>
+            </div>
+          </div>
+        </div>
+      })}
+    </div>
+    {total > 1 && <>
+      <button className="cf-nav cf-prev" onClick={() => go(current - 1)} aria-label="Previous scent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 19l-7-7 7-7" /></svg></button>
+      <button className="cf-nav cf-next" onClick={() => go(current + 1)} aria-label="Next scent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
+      <div className="cf-dots">{products.map((product, index) => <button key={product.id} aria-label={`Show ${product.name}`} aria-current={index === current} onClick={() => go(index)} />)}</div>
+    </>}
+  </section>
+}
+
+function Anatomy() {
+  const stage = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const element = stage.current
+    if (!element) return
+    if (prefersReducedMotion()) { element.style.setProperty('--spread', '1'); return }
+    const onScroll = () => {
+      const rect = element.getBoundingClientRect()
+      const progress = Math.min(1, Math.max(0, 1 - (rect.top + rect.height * 0.5) / window.innerHeight))
+      element.style.setProperty('--spread', Math.min(1, progress * 1.6).toFixed(3))
+    }
+    onScroll(); window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+  return <section className="anatomy" aria-labelledby="anatomy-title">
+    <div className="wrap anatomy-grid">
+      <div className="layers-stage" ref={stage} aria-hidden="true"><div className="layers"><div className="layer l3"><span>Base</span></div><div className="layer l2"><span>Heart</span></div><div className="layer l1"><span>Top</span></div></div></div>
+      <div className="reveal">
+        <p className="eyebrow">The anatomy of a scent</p>
+        <h2 id="anatomy-title">Composed in <em>layers.</em></h2>
+        <div className="steps">
+          <div className="step"><b>01</b><div><h4>Top</h4><p>The first impression — bright, fleeting, the moment you say hello.</p></div></div>
+          <div className="step"><b>02</b><div><h4>Heart</h4><p>The character that unfolds as the first notes settle on your skin.</p></div></div>
+          <div className="step"><b>03</b><div><h4>Base</h4><p>What stays — warm, deep, and remembered long after you leave the room.</p></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+}
+
+function ProductCard({ product, categoryText, onClick }: { product: Product; categoryText: string; onClick: () => void }) {
+  const card = useRef<HTMLButtonElement>(null)
+  const canTilt = typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches && !prefersReducedMotion()
+  function onMove(event: ReactPointerEvent<HTMLButtonElement>) {
+    const element = card.current
+    if (!element || !canTilt) return
+    const rect = element.getBoundingClientRect()
+    const x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height
+    element.classList.add('tilting')
+    element.style.setProperty('--ry', `${((x - 0.5) * 14).toFixed(2)}deg`)
+    element.style.setProperty('--rx', `${((0.5 - y) * 12).toFixed(2)}deg`)
+    element.style.setProperty('--mx', `${x * 100}%`)
+    element.style.setProperty('--my', `${y * 100}%`)
+  }
+  function onLeave() {
+    const element = card.current
+    if (!element) return
+    element.classList.remove('tilting'); element.style.setProperty('--rx', '0deg'); element.style.setProperty('--ry', '0deg')
+  }
+  return <button ref={card} className="product-card reveal" onClick={onClick} onPointerMove={onMove} onPointerLeave={onLeave}>
+    <div className="product-visual" style={{ '--accent': product.accent } as CSSProperties}>
+      <img src={product.images[0]} alt={product.name} loading="lazy" />
+      <span className="product-tag">{categoryText}</span>
+      {product.discountPercent > 0 && <span className="discount-badge">-{product.discountPercent}%</span>}
+      {product.stock < 1 && <span className="soldout-badge">Sold out</span>}
+      <span className="quick-view">Quick view {icon('arrow')}</span>
+    </div>
+    <div className="product-card-meta"><div><h3>{product.name}</h3><p>{product.subtitle}</p></div><strong className={product.discountPercent > 0 ? 'has-sale' : ''}>{priceMarkup(product)}</strong></div>
+  </button>
+}
+
+function AdminShell({ view, accountantEnabled, pendingCount, onNavigate, onLogout, children }: { view: View; accountantEnabled: boolean; pendingCount: number; onNavigate: (view: View) => void; onLogout: () => void; children: ReactNode }) {
+  const item = (target: View, label: string, glyph: ReactNode, badge?: number) =>
+    <button className={view === target ? 'studio-link active' : 'studio-link'} aria-current={view === target ? 'page' : undefined} onClick={() => onNavigate(target)}>
+      {glyph}<span>{label}</span>{badge ? <em className="studio-badge">{badge}</em> : null}
+    </button>
+  return <div className="studio">
+    <aside className="studio-side">
+      <button className="studio-brand" onClick={() => onNavigate('orders')} aria-label="Studio home"><img src={logo} alt="Fragrance Land" /><span>Studio</span></button>
+      <nav className="studio-nav" aria-label="Admin">
+        {item('orders', 'Orders', <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12l1 12H5L6 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>, pendingCount)}
+        {item('products', 'Products', <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v3H9z" /><path d="M7 6h10a1 1 0 0 1 1 1v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7a1 1 0 0 1 1-1Z" /><path d="M9 12h6" /></svg>)}
+        {accountantEnabled && item('accountant', 'Accountant', <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>)}
+      </nav>
+      <div className="studio-foot">
+        <button className="studio-link" onClick={() => onNavigate('shop')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 4l9 6.5V20H3z" /><path d="M9 20v-6h6v6" /></svg><span>View shop</span></button>
+        <button className="studio-link" onClick={onLogout}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4v16h-4" /><path d="M10 8l-4 4 4 4M6 12h10" /></svg><span>Sign out</span></button>
+      </div>
+    </aside>
+    <div className="studio-main">{children}</div>
+  </div>
+}
 
 function ProductModal({ product, categories, selectedSize, selectedQuantity, onSize, onQuantity, onClose, onAdd }: { product: Product; categories: Category[]; selectedSize: SizeOption; selectedQuantity: number; onSize: (size: SizeOption) => void; onQuantity: (quantity: number) => void; onClose: () => void; onAdd: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -467,12 +670,36 @@ function Orders({ orders, products, onStatus, onCashPayment }: { orders: Order[]
     if (selectedOrderId && !selectedOrder) setSelectedOrderId(null)
   }, [selectedOrderId, selectedOrder])
 
+  const [statusFilter, setStatusFilter] = useState<OrderStatus | 'All'>('All')
+  const [search, setSearch] = useState('')
+  const statuses: OrderStatus[] = ['Pending', 'Processing', 'Shipped', 'Completed', 'Cancelled']
+  const countOf = (status: OrderStatus) => orders.filter(order => order.status === status).length
+  const liveOrders = orders.filter(order => order.status !== 'Cancelled')
+  const revenue = liveOrders.reduce((sum, order) => sum + order.total, 0)
+  const cashDue = orders.filter(order => order.paymentMethod === 'Cash' && order.paymentStatus !== 'Paid' && order.status !== 'Cancelled').length
+  const term = search.trim().toLowerCase()
+  const visibleOrders = orders.filter(order => (statusFilter === 'All' || order.status === statusFilter)
+    && (!term || `${order.id} ${order.customer.name} ${order.customer.email} ${order.customer.phone}`.toLowerCase().includes(term)))
+
   return <main className="admin-page page-wrap">
-    <div className="admin-intro"><div><p className="eyebrow">Admin / Operations</p><h1>Orders <em>coming in.</em></h1><p className="admin-refresh-note">Website orders and payment status</p></div><div className="admin-stat"><span>{orders.filter(order => order.status === 'Pending').length}</span><small>awaiting attention</small></div></div>
+    <div className="admin-intro"><div><p className="eyebrow">Operations</p><h1>Orders <em>coming in.</em></h1><p className="admin-refresh-note"><span className="live-dot" aria-hidden="true" />Website orders and payment status · refreshes every 10 seconds</p></div></div>
+    <div className="kpi-row">
+      <div className="kpi kpi-accent"><span>Awaiting attention</span><strong>{countOf('Pending')}</strong><small>pending orders</small></div>
+      <div className="kpi"><span>In progress</span><strong>{countOf('Processing') + countOf('Shipped')}</strong><small>{countOf('Processing')} processing · {countOf('Shipped')} shipped</small></div>
+      <div className="kpi"><span>Order value</span><strong>{money(revenue)}</strong><small>{liveOrders.length} orders, excluding cancelled</small></div>
+      <div className="kpi"><span>Cash to collect</span><strong>{cashDue}</strong><small>cash orders not yet paid</small></div>
+    </div>
+    <div className="orders-toolbar">
+      <div className="category-tabs" role="group" aria-label="Filter orders by status">
+        <button className={statusFilter === 'All' ? 'category-tab active' : 'category-tab'} aria-pressed={statusFilter === 'All'} onClick={() => setStatusFilter('All')}>All <b>{orders.length}</b></button>
+        {statuses.map(status => <button key={status} className={statusFilter === status ? 'category-tab active' : 'category-tab'} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)}>{status} <b>{countOf(status)}</b></button>)}
+      </div>
+      <div className="search-field">{icon('search')}<input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search order, name, email, phone" aria-label="Search orders" /></div>
+    </div>
     {orderError && <p className="field-error" role="alert">{orderError}</p>}
     <div className="admin-table">
       <div className="table-head"><span>Order</span><span>Customer</span><span>Items</span><span>Total</span><span>Status</span></div>
-      {orders.map(order => <div className={selectedOrderId === order.id ? 'table-row order-row selected' : 'table-row order-row'} key={order.id} role="button" tabIndex={0} onClick={() => setSelectedOrderId(order.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') setSelectedOrderId(order.id) }}>
+      {visibleOrders.map(order => <div className={selectedOrderId === order.id ? 'table-row order-row selected' : 'table-row order-row'} key={order.id} role="button" tabIndex={0} onClick={() => setSelectedOrderId(order.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') setSelectedOrderId(order.id) }}>
         <div><strong>{order.id}</strong><small>{order.date}</small><small>{order.paymentMethod === 'Cash' ? (order.paymentStatus === 'Paid' ? 'Cash paid' : 'Cash pending') : 'Card'}</small><small className="row-detail-hint">View details</small></div>
         <div><strong>{order.customer.name}</strong><small>{order.customer.email}</small></div>
         <div><strong>{order.lines.reduce((sum, line) => sum + line.quantity, 0)} items</strong><small>{order.lines.map(line => products.find(product => product.id === line.productId)?.name || 'Product').join(', ')}</small></div>
@@ -480,6 +707,7 @@ function Orders({ orders, products, onStatus, onCashPayment }: { orders: Order[]
         <select className={`status-select ${order.status.toLowerCase()}`} aria-label={`Status for ${order.id}`} disabled={savingOrder} value={order.status} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} onChange={event => { const status = event.target.value as OrderStatus; void saveOrder(() => onStatus(order.id, status)) }}>{(['Pending', 'Processing', 'Shipped', 'Completed', 'Cancelled'] as OrderStatus[]).map(status => <option key={status}>{status}</option>)}</select>
       </div>)}
       {!orders.length && <div className="orders-empty"><h2>No orders yet.</h2><p>Website orders will appear here automatically.</p></div>}
+      {orders.length > 0 && !visibleOrders.length && <div className="orders-empty"><h2>No matching orders.</h2><p>Try another status or search.</p></div>}
     </div>
     {selectedOrder && <OrderDetails order={selectedOrder} products={products} onClose={() => setSelectedOrderId(null)} onCashPayment={() => void saveOrder(() => onCashPayment(selectedOrder.id))} saving={savingOrder} />}
   </main>
