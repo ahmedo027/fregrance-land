@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { extname, join, relative, resolve } from 'node:path'
+import { parseEnv } from 'node:util'
 import { build } from 'esbuild'
 
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
@@ -8,6 +9,8 @@ const token = process.env.CLOUDFLARE_API_TOKEN
 const target = process.argv[2] || 'saifs-shop-preview'
 const production = target === 'fregrance-land'
 const apiRoot = 'https://api.cloudflare.com/client/v4'
+const requiredSecrets = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'SESSION_SECRET', 'SUPABASE_SECRET_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET']
+const runtimeSecrets = [...requiredSecrets, 'OPENAI_API_KEY']
 const mimeTypes = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -81,13 +84,29 @@ const worker = (Array.isArray(workers) ? workers : workers.workers).find(item =>
 if (!worker) throw new Error(`Create ${target} in Cloudflare before deploying it.`)
 
 const settings = worker.deployed_on ? await api('GET', workerPath + '/settings') : { bindings: [] }
+const importPath = process.env.CLOUDFLARE_RUNTIME_SECRETS_FILE
+const imported = importPath ? parseEnv(await readFile(importPath, 'utf8')) : {}
+const importedBindings = runtimeSecrets
+  .filter(name => imported[name]?.trim())
+  .map(name => ({ type: 'secret_text', name, text: imported[name] }))
 if (production) {
   const secrets = await api('GET', workerPath + '/secrets')
-  const required = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'SESSION_SECRET', 'SUPABASE_SECRET_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET']
-  const missing = required.filter(name => !secrets.some(secret => secret.name === name))
+  const names = new Set([...secrets, ...importedBindings].map(secret => secret.name))
+  const missing = requiredSecrets.filter(name => !names.has(name))
   if (missing.length) throw new Error('Missing Cloudflare secrets: ' + missing.join(', '))
 }
-const firstCoordinator = !settings.bindings?.some(binding => binding.type === 'durable_object_namespace' && binding.name === 'SHOP_COORDINATOR')
+function hasCoordinator(bindings) {
+  return bindings?.some(binding => binding.type === 'durable_object_namespace' && binding.name === 'SHOP_COORDINATOR')
+}
+let firstCoordinator = !hasCoordinator(settings.bindings)
+if (firstCoordinator && worker.deployed_on) {
+  const { deployments } = await api('GET', workerPath + '/deployments')
+  const activeVersion = deployments?.[0]?.versions?.[0]?.version_id
+  if (activeVersion) {
+    const version = await api('GET', workerPath + '/versions/' + activeVersion)
+    firstCoordinator = !hasCoordinator(version.resources?.bindings)
+  }
+}
 const { outputFiles } = await build({
   entryPoints: ['cloudflare/shop.mjs'], bundle: true, write: false, minify: true,
   platform: 'node', format: 'esm', target: 'es2022',
@@ -97,9 +116,10 @@ const assetToken = await uploadAssets(workerPath, accountPath)
 const filename = 'shop.mjs'
 const vars = {
   APP_RUNTIME: 'cloudflare',
-  SUPABASE_URL: process.env.SUPABASE_URL || 'https://yjkhkryplqwxfxmozpox.supabase.co',
-  SUPABASE_STORAGE_BUCKET: process.env.SUPABASE_STORAGE_BUCKET || 'fragrance-products',
-  ACCOUNTANT_ENABLED: process.env.ACCOUNTANT_ENABLED || 'false',
+  SUPABASE_URL: process.env.SUPABASE_URL || imported.SUPABASE_URL || 'https://yjkhkryplqwxfxmozpox.supabase.co',
+  SUPABASE_STORAGE_BUCKET: process.env.SUPABASE_STORAGE_BUCKET || imported.SUPABASE_STORAGE_BUCKET || 'fragrance-products',
+  ACCOUNTANT_ENABLED: process.env.ACCOUNTANT_ENABLED || imported.ACCOUNTANT_ENABLED || 'false',
+  OPENAI_MODEL: process.env.OPENAI_MODEL || imported.OPENAI_MODEL || 'gpt-5-mini',
   SHOP_ORIGIN: production ? 'https://www.saifs.shop' : 'https://saifs-shop-preview.maison-rose.workers.dev',
   SHOP_READ_ONLY: production ? 'false' : 'true',
 }
@@ -111,6 +131,7 @@ const metadata = {
     { type: 'assets', name: 'ASSETS' },
     { type: 'durable_object_namespace', name: 'SHOP_COORDINATOR', class_name: 'ShopCoordinator' },
     ...Object.entries(vars).map(([name, text]) => ({ type: 'plain_text', name, text })),
+    ...importedBindings,
   ],
   assets: {
     jwt: assetToken,
