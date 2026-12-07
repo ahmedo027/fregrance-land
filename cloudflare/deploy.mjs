@@ -1,0 +1,127 @@
+import { createHash } from 'node:crypto'
+import { readFile, readdir } from 'node:fs/promises'
+import { extname, join, relative, resolve } from 'node:path'
+import { build } from 'esbuild'
+
+const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
+const token = process.env.CLOUDFLARE_API_TOKEN
+const target = process.argv[2] || 'saifs-shop-preview'
+const production = target === 'fregrance-land'
+const apiRoot = 'https://api.cloudflare.com/client/v4'
+const mimeTypes = {
+  '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp', '.svg': 'image/svg+xml',
+}
+
+if (!/^[0-9a-f]{32}$/.test(accountId || '') || !token) {
+  throw new Error('Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN before deploying.')
+}
+if (!['saifs-shop-preview', 'fregrance-land'].includes(target)) {
+  throw new Error('Choose either saifs-shop-preview or fregrance-land.')
+}
+if (production && process.argv[3] !== '--activate-production') {
+  throw new Error('Use --activate-production when the production cutover is ready.')
+}
+
+async function api(method, path, body, authorization = token) {
+  const headers = { Authorization: `Bearer ${authorization}` }
+  if (body && !(body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(body)
+  }
+  const response = await fetch(apiRoot + path, { method, headers, body, signal: AbortSignal.timeout(90_000) })
+  const result = await response.json()
+  if (!response.ok || !result.success) {
+    const errors = result.errors?.map(({ code, message }) => `${code}: ${message}`).join('; ')
+    throw new Error(`${method} ${path} failed with HTTP ${response.status}${errors ? `: ${errors}` : ''}`)
+  }
+  return result.result
+}
+
+async function frontendFiles() {
+  const directory = resolve('dist')
+  const manifest = {}
+  const content = new Map()
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || entry.name.startsWith('.')) continue
+    const file = join(entry.parentPath, entry.name)
+    const name = '/' + relative(directory, file).replaceAll('\\', '/')
+    const bytes = await readFile(file)
+    const extension = extname(name)
+    const base64 = bytes.toString('base64')
+    const hash = createHash('sha256').update(base64 + extension.slice(1)).digest('hex').slice(0, 32)
+    manifest[name] = { hash, size: bytes.length }
+    content.set(hash, { base64, type: mimeTypes[extension] || 'application/octet-stream' })
+  }
+  if (!manifest['/index.html']) throw new Error('Build the storefront before deploying.')
+  return { manifest, content }
+}
+
+async function uploadAssets(workerPath, accountPath) {
+  const { manifest, content } = await frontendFiles()
+  const registration = await api('POST', workerPath + '/assets-upload-session', { manifest })
+  let completionToken = registration.jwt
+  for (const bucket of registration.buckets || []) {
+    const form = new FormData()
+    for (const hash of bucket) {
+      const file = content.get(hash)
+      form.append(hash, new Blob([file.base64], { type: file.type }), hash)
+    }
+    const uploaded = await api('POST', accountPath + '/assets/upload?base64=true', form, registration.jwt)
+    completionToken = uploaded?.jwt || completionToken
+  }
+  return completionToken
+}
+
+const accountPath = `/accounts/${accountId}/workers`
+const workerPath = `${accountPath}/scripts/${target}`
+const workers = await api('GET', accountPath + '/workers?per_page=100')
+const worker = (Array.isArray(workers) ? workers : workers.workers).find(item => item.name === target)
+if (!worker) throw new Error(`Create ${target} in Cloudflare before deploying it.`)
+
+const settings = worker.deployed_on ? await api('GET', workerPath + '/settings') : { bindings: [] }
+if (production) {
+  const secrets = await api('GET', workerPath + '/secrets')
+  const required = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'SESSION_SECRET', 'SUPABASE_SECRET_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET']
+  const missing = required.filter(name => !secrets.some(secret => secret.name === name))
+  if (missing.length) throw new Error('Missing Cloudflare secrets: ' + missing.join(', '))
+}
+const firstCoordinator = !settings.bindings?.some(binding => binding.type === 'durable_object_namespace' && binding.name === 'SHOP_COORDINATOR')
+const { outputFiles } = await build({
+  entryPoints: ['cloudflare/shop.mjs'], bundle: true, write: false, minify: true,
+  platform: 'node', format: 'esm', target: 'es2022',
+  external: ['cloudflare:*'], conditions: ['workerd', 'worker'], legalComments: 'eof',
+})
+const assetToken = await uploadAssets(workerPath, accountPath)
+const filename = 'shop.mjs'
+const vars = {
+  APP_RUNTIME: 'cloudflare',
+  SUPABASE_URL: process.env.SUPABASE_URL || 'https://yjkhkryplqwxfxmozpox.supabase.co',
+  SUPABASE_STORAGE_BUCKET: process.env.SUPABASE_STORAGE_BUCKET || 'fragrance-products',
+  ACCOUNTANT_ENABLED: process.env.ACCOUNTANT_ENABLED || 'false',
+  SHOP_ORIGIN: production ? 'https://www.saifs.shop' : 'https://saifs-shop-preview.maison-rose.workers.dev',
+  SHOP_READ_ONLY: production ? 'false' : 'true',
+}
+const metadata = {
+  main_module: filename,
+  compatibility_date: '2026-12-03',
+  keep_bindings: ['secret_text'],
+  bindings: [
+    { type: 'assets', name: 'ASSETS' },
+    { type: 'durable_object_namespace', name: 'SHOP_COORDINATOR', class_name: 'ShopCoordinator' },
+    ...Object.entries(vars).map(([name, text]) => ({ type: 'plain_text', name, text })),
+  ],
+  assets: {
+    jwt: assetToken,
+    config: { not_found_handling: 'single-page-application', run_worker_first: ['/api', '/api/*', '/uploads/*'] },
+  },
+  ...(firstCoordinator ? {
+    migrations: { new_tag: 'shop-coordinator-v1', steps: [{ new_sqlite_classes: ['ShopCoordinator'] }] },
+  } : {}),
+}
+const form = new FormData()
+form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }))
+form.append(filename, new Blob([outputFiles[0].contents], { type: 'application/javascript+module' }), filename)
+await api('PUT', workerPath, form)
+console.log(`Deployed the standalone shop to ${target}.`)

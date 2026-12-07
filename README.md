@@ -30,10 +30,10 @@ Card payments use Stripe Checkout in AED. Set `STRIPE_SECRET_KEY` and `STRIPE_WE
 
 The project uses a server-side Supabase state table and a public product-image bucket. The migration is in `supabase/migrations/20261119000000_fragrance_land_state.sql`.
 
-Set these variables in Render. `SUPABASE_SECRET_KEY` is a server-only secret; never put it in React/Vite variables or commit it to GitHub. If your project still shows the older key format, `SUPABASE_SERVICE_ROLE_KEY` is also accepted by the server.
+Set these variables on the server. `SUPABASE_SECRET_KEY` is a server-only secret; never put it in React/Vite variables or commit it to GitHub. If your project still shows the older key format, `SUPABASE_SERVICE_ROLE_KEY` is also accepted by the Node server.
 
 ```text
-SUPABASE_URL=https://naxtlwpqopvzncxdysed.supabase.co
+SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_SECRET_KEY=your-server-only-supabase-secret-key
 SUPABASE_STORAGE_BUCKET=fragrance-products
 ```
@@ -65,11 +65,24 @@ Set `ACCOUNTANT_ENABLED=false` in Render when you want to hide the Accountant li
 
 AI record requests are confirmation-gated: the assistant prepares a draft, the admin reviews it, and only the explicit confirmation button executes a validated backend action.
 
-## Production direction
+## Cloudflare Workers
 
-The app is structured as a single Node service so it can be pushed to GitHub and deployed to Render. Before going live:
+The standalone Worker serves the Vite build and runs the shop API. The shop's Durable Object coordinates updates to the shared Supabase state. Supabase holds the catalog and orders, and Stripe handles payments.
 
-- Set `NODE_ENV=production`, strong `ADMIN_PASSWORD`, and a random `SESSION_SECRET` of at least 32 characters.
-- Set the live Stripe secret and live webhook signing secret in Render; never commit them.
-- Do not rely on Render's local filesystem for shop data. Set the Supabase variables above; products, categories, orders, checkout drafts, and uploaded images will then be stored in Supabase.
-- Use HTTPS and verify the Stripe webhook delivery shows HTTP 200.
+Create `saifs-shop-preview` and `fregrance-land` in Cloudflare. In Cloudflare **Settings → Variables and Secrets**, set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`, `SUPABASE_SECRET_KEY`, `STRIPE_SECRET_KEY`, and `STRIPE_WEBHOOK_SECRET` as secrets. The admin password must have at least 12 characters and the session secret at least 32. Set `OPENAI_API_KEY` if the accountant's AI features are enabled. Use the Stripe signing secret for the intended webhook endpoint.
+
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in your local environment, then build and deploy the read-only preview.
+
+```bash
+npm ci
+npm run build
+node cloudflare/deploy.mjs saifs-shop-preview
+```
+
+Once the checkout flow and webhook are verified in a test environment, schedule the production cutover so Render and the Worker never accept writes independently at the same time. In Cloudflare, use the existing Supabase project and the live Stripe webhook signing secret. Keep the same public webhook endpoint at `https://www.saifs.shop/api/stripe/webhook`.
+
+```bash
+node cloudflare/deploy.mjs fregrance-land --activate-production
+```
+
+Attach `www.saifs.shop` to the Worker after the Cloudflare DNS zone becomes active. Confirm the shop loads on the custom domain, then check the admin orders and the Stripe webhook delivery before retiring Render.
