@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -37,6 +38,7 @@ const supabase = supabaseUrl && supabaseSecretKey
   : null
 let memoryStore = null
 let remoteUpdatedAt = null
+const nodeRequestStore = new AsyncLocalStorage()
 
 function validateProductionConfig() {
   if (!isProduction) return
@@ -278,11 +280,16 @@ function readFileStore() {
   } catch { return initialStore() }
 }
 
-async function refreshRemoteStore() {
+async function remoteSnapshot() {
   const { data, error } = await supabase.from('fragrance_land_state').select('data, updated_at').eq('id', 'production').maybeSingle()
   if (error) throw new Error(`Supabase state read failed: ${error.message}`)
-  remoteUpdatedAt = data?.updated_at ?? null
-  memoryStore = migrateStore(data?.data || initialStore())
+  return { store: migrateStore(data?.data || initialStore()), updatedAt: data?.updated_at ?? null }
+}
+
+async function refreshRemoteStore() {
+  const snapshot = await remoteSnapshot()
+  memoryStore = snapshot.store
+  remoteUpdatedAt = snapshot.updatedAt
 }
 
 export async function loadWorkerStore() {
@@ -305,22 +312,29 @@ async function initializeLocalStore() {
   memoryStore = readFileStore()
 }
 
-function readStore() { return memoryStore || readFileStore() }
+function readStore() { return nodeRequestStore.getStore()?.store || memoryStore || readFileStore() }
 
 async function persistStore(store) {
   const migrated = migrateStore(store)
   if (supabase) {
-    const updated_at = new Date(Math.max(Date.now(), remoteUpdatedAt ? Date.parse(remoteUpdatedAt) + 1 : 0)).toISOString()
+    const snapshot = nodeRequestStore.getStore()
+    const previousUpdate = snapshot ? snapshot.updatedAt : remoteUpdatedAt
+    const updated_at = new Date(Math.max(Date.now(), previousUpdate ? Date.parse(previousUpdate) + 1 : 0)).toISOString()
     const table = supabase.from('fragrance_land_state')
-    const mutation = remoteUpdatedAt
-      ? table.update({ data: migrated, updated_at }).eq('id', 'production').eq('updated_at', remoteUpdatedAt)
+    const mutation = previousUpdate
+      ? table.update({ data: migrated, updated_at }).eq('id', 'production').eq('updated_at', previousUpdate)
       : table.upsert({ id: 'production', data: migrated, updated_at }, { onConflict: 'id', ignoreDuplicates: true })
     const { data, error } = await mutation.select('updated_at').maybeSingle()
     if (error || !data) {
       throw new Error(error ? `Supabase state write failed: ${error.message}` : 'The store changed during this request.', { cause: 'store_write' })
     }
-    remoteUpdatedAt = data.updated_at
-    memoryStore = migrated
+    if (snapshot) {
+      snapshot.updatedAt = data.updated_at
+      snapshot.store = migrated
+    } else {
+      remoteUpdatedAt = data.updated_at
+      memoryStore = migrated
+    }
     return migrated
   }
   fs.writeFileSync(storePath, JSON.stringify(migrated, null, 2))
@@ -527,15 +541,31 @@ function serveFile(req, res, filePath) {
   res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=31536000, immutable' }); fs.createReadStream(filePath).pipe(res)
 }
 
-export function createShopServer({ attempts = loginAttempts, actions = preparedAiActions } = {}) {
-  return http.createServer((req, res) => handleRequest(req, res, attempts, actions))
+export function createShopServer({ attempts = loginAttempts, actions = preparedAiActions, refreshBeforeApi = false } = {}) {
+  return http.createServer(async (req, res) => {
+    const serve = () => handleRequest(req, res, attempts, actions)
+    const pathname = req.url?.split('?', 1)[0]
+    if (!refreshBeforeApi || (pathname !== '/api' && !pathname?.startsWith('/api/'))) {
+      return serve()
+    }
+
+    // During DNS propagation, both hosts use a fresh revision for each write.
+    let snapshot
+    try {
+      snapshot = await remoteSnapshot()
+    } catch (error) {
+      console.error('Shop backend unavailable:', error.message)
+      return json(res, 503, { error: 'The shop is temporarily unavailable. Please try again.' })
+    }
+    return nodeRequestStore.run(snapshot, serve)
+  })
 }
 
 async function handleRequest(req, res, attempts, actions) {
   const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`)
   const route = requestUrl.pathname
   try {
-    if (route === '/api/health') return json(res, 200, { ok: true, service: 'fragrance-land', accountantEnabled, time: new Date().toISOString() })
+    if (route === '/api/health') return json(res, 200, { ok: true, service: 'fragrance-land', runtime: isWorker ? 'cloudflare' : 'node', accountantEnabled, time: new Date().toISOString() })
     if (route === '/api/config' && req.method === 'GET') return json(res, 200, { accountantEnabled })
     if (!accountantEnabled && (route === '/api/accountant' || route.startsWith('/api/accountant/'))) {
       return json(res, 404, { error: 'Not found.' })
@@ -801,5 +831,5 @@ export async function startLocalShop() {
   fs.mkdirSync(dataDir, { recursive: true })
   fs.mkdirSync(uploadDir, { recursive: true })
   await initializeLocalStore()
-  createShopServer().listen(port, '0.0.0.0', () => console.log(`Fragrance Land local server running at http://localhost:${port}`))
+  createShopServer({ refreshBeforeApi: Boolean(supabase) }).listen(port, '0.0.0.0', () => console.log(`Fragrance Land local server running at http://localhost:${port}`))
 }
