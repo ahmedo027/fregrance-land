@@ -359,6 +359,10 @@ const prefersReducedMotion = () => typeof window !== 'undefined' && window.match
 
 function Header({ view, language, cartCount, adminMode, onNavigate }: { view: View; language: StorefrontLanguage; cartCount: number; adminMode: boolean; onNavigate: (view: View) => void }) {
   const [scrolled, setScrolled] = useState(false)
+  const otherLanguage = language === 'ar' ? 'en' : 'ar'
+  const languageHref = view === 'cart'
+    ? (otherLanguage === 'ar' ? '/ar/cart' : '/cart')
+    : storefrontPath(otherLanguage)
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40)
     onScroll(); window.addEventListener('scroll', onScroll, { passive: true })
@@ -372,7 +376,8 @@ function Header({ view, language, cartCount, adminMode, onNavigate }: { view: Vi
     <button className="brand" onClick={() => onNavigate('shop')} aria-label={storefrontCopy[language].home}><img src={logo} alt={storefrontCopy[language].brand} /></button>
     <nav className="main-nav" aria-label="Primary">
       <button className="nav-link hide-sm" onClick={goCollection}>{storefrontCopy[language].shop}</button>
-      {adminMode && <button className="nav-link studio-link" onClick={() => onNavigate('orders')}>{icon('sparkle')}<span>Studio</span></button>}
+      {adminMode && <button className="nav-link studio-link" aria-label="Studio" onClick={() => onNavigate('orders')}>{icon('sparkle')}<span>Studio</span></button>}
+      {(view === 'shop' || view === 'cart') && <a className="nav-link language-link" href={languageHref} lang={otherLanguage} hrefLang={otherLanguage}>{otherLanguage === 'ar' ? 'العربية' : 'English'}</a>}
       <button className={view === 'cart' ? 'cart-pill active' : 'cart-pill'} onClick={() => onNavigate('cart')} aria-label={`${storefrontCopy[language].cart} (${cartCount})`}>{icon('bag')}<span className="cart-label">{language === 'ar' ? 'السلة' : 'Cart'}</span><span className="cart-count">{cartCount}</span></button>
     </nav>
   </header>
@@ -398,7 +403,6 @@ function Shop({ products, categories, language, onProduct, onNavigate }: { produ
             <button className="button button-glow" onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>{copy.shop} {icon('arrow')}</button>
             <button className="button button-ghost" onClick={() => onNavigate('cart')}>{copy.cart}</button>
           </div>
-          <LanguageLink language={language} />
         </div>
       </div>
       <div className="scroll-hint" aria-hidden="true" />
@@ -797,16 +801,10 @@ function OrderDetails({ order, products, onClose, onCashPayment, saving }: { ord
 function AdminLocked({ onSignIn }: { onSignIn: () => void }) { return <main className="admin-locked page-wrap"><div className="locked-mark">{icon('sparkle')}</div><p className="eyebrow">Private studio / Admin</p><h1>Welcome <em>back.</em></h1><p>Sign in to manage orders, inventory and product images.</p><button className="button button-dark" onClick={onSignIn}>Sign in to admin {icon('arrow')}</button></main> }
 function AdminRouteGuard({ onNavigate }: { onNavigate: (view: View) => void }) { return <main className="admin-locked page-wrap"><div className="locked-mark">{icon('sparkle')}</div><p className="eyebrow">Private studio</p><h1>This area is <em>private.</em></h1><p>Admin sign in is available only from the private admin page.</p><button className="button button-dark" onClick={() => onNavigate('admin')}>Go to admin sign in {icon('arrow')}</button></main> }
 function AdminLogin({ onClose, onLogin, error }: { onClose: () => void; onLogin: (email: string, password: string) => Promise<void>; error: string }) { const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [busy, setBusy] = useState(false); async function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy(true); await onLogin(email, password); setBusy(false) } return <div className="modal-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && onClose()}><div className="login-card" role="dialog" aria-modal="true" aria-label="Admin sign in"><button className="modal-close" onClick={onClose} aria-label="Close admin sign in">{icon('close')}</button><p className="eyebrow">Fragrance Land / Private studio</p><h2>Welcome back.</h2><p className="login-copy">Sign in to manage your catalog and incoming orders.</p><form onSubmit={submit}><label>Email address<input required type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} /></label><label>Password<input required type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>{error && <p className="field-error">{error}</p>}<button className="button button-dark full-button" disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'} {icon('arrow')}</button></form></div></div> }
-function LanguageLink({ language }: { language: StorefrontLanguage }) {
-  const other = language === 'ar' ? 'en' : 'ar'
-  return <a className="language-link" href={storefrontPath(other)} lang={other} hrefLang={other}>{other === 'ar' ? 'العربية' : 'English'}</a>
-}
-
 function Footer({ language }: { language: StorefrontLanguage }) {
   const copy = storefrontCopy[language]
   return <footer className="site-footer section-wrap">
     <img src={logo} alt={copy.brand} />
     <p>© {new Date().getFullYear()} {copy.brand}</p>
-    <LanguageLink language={language} />
   </footer>
 }

@@ -149,16 +149,21 @@ function productHtml(product, catalog, page) {
 function storefrontHtml(catalog, page) {
   const { language, product, problem } = page
   const copy = storefrontCopy[language]
-  const english = escapeHtml(storefrontPath('en', product?.id))
-  const arabic = escapeHtml(storefrontPath('ar', product?.id))
+  const otherLanguage = language === 'ar' ? 'en' : 'ar'
+  const languageHref = escapeHtml(storefrontPath(otherLanguage, product?.id))
+  const cartHref = language === 'ar' ? '/ar/cart' : '/cart'
   const content = problem ? `<h1>${escapeHtml(problem)}</h1><p><a href="${storefrontPath(language)}">${copy.home}</a></p>`
     : product ? productHtml(product, catalog, page)
       : `<h1>${copy.heading}</h1><p>${copy.description}</p><h2 id="collection">${copy.collection}</h2>
         <ul>${catalog.products.map(item => `<li><a href="${escapeHtml(storefrontPath(language, item.id))}" dir="auto">${escapeHtml(item.name)}</a>
         <span dir="ltr">${storefrontMoney(storefrontPrice(item))}</span></li>`).join('')}</ul>`
-  return `<main class="wrap seo-shell"><nav class="seo-languages" aria-label="${language === 'ar' ? 'اللغة' : 'Language'}">
-    <a href="${english}" lang="en" hreflang="en">English</a>
-    <a href="${arabic}" lang="ar" hreflang="ar">العربية</a></nav>
+  return `<header class="site-header seo-header">
+    <a class="brand" href="${storefrontPath(language)}"><img src="${logo}" alt="${copy.brand}"></a>
+    <nav class="main-nav" aria-label="${language === 'ar' ? 'القائمة الرئيسية' : 'Primary'}">
+      <a class="nav-link language-link" href="${languageHref}" lang="${otherLanguage}" hreflang="${otherLanguage}">${otherLanguage === 'ar' ? 'العربية' : 'English'}</a>
+      <a class="cart-pill" href="${cartHref}" aria-label="${copy.cart}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12l1 12H5L6 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg><span class="cart-label">${copy.cart}</span></a>
+    </nav></header>
+    <main class="wrap seo-shell">
     ${content}
     <section class="seo-delivery"><h2>${copy.shipping}</h2><p>${copy.shippingDetails}</p></section>
     </main>`
