@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { extname, join, relative, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { build } from 'esbuild'
+import { storefrontRoutes } from './storefront-seo.mjs'
 
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
 const token = process.env.CLOUDFLARE_API_TOKEN
@@ -135,7 +136,7 @@ const metadata = {
   ],
   assets: {
     jwt: assetToken,
-    config: { not_found_handling: 'single-page-application', run_worker_first: ['/api', '/api/*', '/uploads/*'] },
+    config: { not_found_handling: 'single-page-application', run_worker_first: ['/api', '/api/*', '/uploads/*', ...storefrontRoutes] },
   },
   ...(firstCoordinator ? {
     migrations: { new_tag: 'shop-coordinator-v1', steps: [{ new_sqlite_classes: ['ShopCoordinator'] }] },

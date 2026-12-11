@@ -1,8 +1,12 @@
-import { type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import Hero3D from './Hero3D'
 import ProductsAdminV2 from './ProductsAdmin'
 import AccountantTest from './AccountantTest'
-import { roundAed, shippingFeeForCountry } from './pricing'
+import { shippingFeeForCountry } from './pricing'
+import {
+  storefrontCategory, storefrontCopy, storefrontLanguage, storefrontMoney as money, storefrontPath,
+  storefrontPrice as productPrice, storefrontProductSubtitle, type StorefrontLanguage,
+} from './storefront.mjs'
 
 type View = 'shop' | 'cart' | 'orders' | 'products' | 'accountant' | 'admin'
 type OrderStatus = 'Pending' | 'Processing' | 'Shipped' | 'Completed' | 'Cancelled'
@@ -59,7 +63,23 @@ const starterCategories: Category[] = [
   { id: 'oriental', nameEn: 'Oriental', nameAr: 'شرقي' },
 ]
 
-const starterProducts: Product[] = []
+function readStorefrontCatalog(): { products: Product[]; categories: Category[] } {
+  try {
+    const data = document.getElementById('storefront-catalog')?.textContent
+    if (data) return JSON.parse(data)
+  } catch { /* The catalog is also loaded from the shop API. */ }
+  return { products: [], categories: starterCategories }
+}
+
+function requestedProduct() {
+  return new URLSearchParams(window.location.search).get('product')
+}
+
+function followProduct(event: ReactMouseEvent<HTMLAnchorElement>, open: () => void) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  open()
+}
 
 function usePersistentState<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
@@ -76,11 +96,9 @@ function icon(name: 'search' | 'bag' | 'arrow' | 'plus' | 'minus' | 'close' | 'e
   return <svg viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: paths[name] }} />
 }
 
-function money(value: number) { return `AED ${value.toFixed(2)}` }
 function asSizeOption(size: SizeOption | number): SizeOption { return typeof size === 'number' ? { value: size, unit: 'ml' } : size }
 function sizeKey(size: SizeOption | number) { const option = asSizeOption(size); return `${option.value}-${option.unit}` }
 function sizeLabel(size: SizeOption | number) { const option = asSizeOption(size); return `${option.value} ${option.unit}` }
-function productPrice(product: Product) { return roundAed(product.price * (1 - (product.discountPercent || 0) / 100)) }
 function priceMarkup(product: Product, quantity = 1) { const sale = productPrice(product) * quantity; return product.discountPercent > 0 ? <><del>{money(product.price * quantity)}</del> <span className="sale-price">{money(sale)}</span></> : money(sale) }
 function categoryLabel(id: string, categories: Category[]) { const category = categories.find(item => item.id === id); return category ? `${category.nameEn} · ${category.nameAr}` : id }
 function getView(): View { const path = window.location.pathname; return path === '/admin' || path === '/admin/' ? 'admin' : path === '/admin/accountant' || path === '/admin/accountant/' || path === '/accountant-test' || path === '/accountant-test/' ? 'accountant' : path.includes('cart') ? 'cart' : path.includes('orders') ? 'orders' : path.includes('products') ? 'products' : 'shop' }
@@ -92,14 +110,14 @@ export async function apiJson<T>(url: string, options: RequestInit = {}) {
 }
 
 export default function App() {
-  const [view, setView] = useState<View>(getView())
-  const [products, setProducts] = useState<Product[]>(starterProducts)
-  const [categories, setCategories] = useState<Category[]>(starterCategories)
+  const [view, setView] = useState<View>(getView)
+  const [language, setLanguage] = useState(() => storefrontLanguage(window.location.pathname))
+  const [initialCatalog] = useState(readStorefrontCatalog)
+  const [products, setProducts] = useState(initialCatalog.products)
+  const [categories, setCategories] = useState(initialCatalog.categories)
   const [orders, setOrders] = useState<Order[]>([])
   const [cart, setCart] = usePersistentState<CartLine[]>('fl-cart', [])
-  const [activeProduct, setActiveProduct] = useState<Product | null>(null)
-  const [selectedSize, setSelectedSize] = useState<SizeOption>({ value: 50, unit: 'ml' })
-  const [selectedQuantity, setSelectedQuantity] = useState(1)
+  const [productId, setProductId] = useState(requestedProduct)
   const [notice, setNotice] = useState('')
   const [adminMode, setAdminMode] = useState(false)
   const [showLogin, setShowLogin] = useState(false)
@@ -110,6 +128,7 @@ export default function App() {
   const [cashOrderId, setCashOrderId] = useState('')
 
   const activeProducts = products.filter(product => product.active)
+  const activeProduct = view === 'shop' ? activeProducts.find(product => product.id === productId) : undefined
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0)
   const cartTotal = cart.reduce((sum, line) => {
     const product = products.find(item => item.id === line.productId)
@@ -118,17 +137,35 @@ export default function App() {
 
   function navigate(next: View) {
     const target = next === 'accountant' && accountantEnabled === false ? 'shop' : next
-    const path = target === 'shop' ? '/' : target === 'accountant' ? '/admin/accountant' : `/${target}`
+    const path = target === 'shop' ? storefrontPath(language)
+      : target === 'cart' && language === 'ar' ? '/ar/cart'
+        : target === 'accountant' ? '/admin/accountant' : `/${target}`
     window.history.pushState({}, '', path)
     setView(target)
+    setProductId(null)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   useEffect(() => {
-    const onPopState = () => setView(getView())
+    const onPopState = () => {
+      setView(getView())
+      setLanguage(storefrontLanguage(window.location.pathname))
+      setProductId(requestedProduct())
+    }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
+
+  useEffect(() => {
+    const pageLanguage = view === 'shop' || view === 'cart' ? language : 'en'
+    document.documentElement.lang = pageLanguage
+    document.documentElement.dir = pageLanguage === 'ar' ? 'rtl' : 'ltr'
+    if (view !== 'shop') return
+    const copy = storefrontCopy[language]
+    document.title = activeProduct
+      ? [activeProduct.name, storefrontCategory(activeProduct, categories, language), copy.brand].filter(Boolean).join(' | ')
+      : copy.title
+  }, [activeProduct, categories, language, view])
 
   useEffect(() => {
     let alive = true
@@ -160,6 +197,8 @@ export default function App() {
   }, [adminMode, view])
 
   useEffect(() => {
+    const returnLanguage = storefrontLanguage(window.location.pathname)
+    const arabic = returnLanguage === 'ar'
     const payment = new URLSearchParams(window.location.search).get('payment')
     if (payment === 'success') {
       const sessionId = new URLSearchParams(window.location.search).get('session_id')
@@ -172,23 +211,33 @@ export default function App() {
           }
         } catch { /* Stripe webhook delivery may still be completing in the background. */ }
         setCart([])
-        setNotice(confirmed ? 'Payment received — your order is on its way to the studio.' : 'Payment received — we are confirming your order with the studio.')
-        window.history.replaceState({}, '', '/')
+        setNotice(arabic
+          ? (confirmed ? 'تم الدفع واستلام طلبك.' : 'تم الدفع، ونعمل على تأكيد طلبك.')
+          : (confirmed ? 'Payment received — your order is on its way to the studio.' : 'Payment received — we are confirming your order with the studio.'))
+        window.history.replaceState({}, '', storefrontPath(returnLanguage))
         setView('shop')
         window.setTimeout(() => setNotice(''), 4500)
       })()
     } else if (payment === 'cancelled') {
-      setNotice('Payment was cancelled. Your cart is still waiting for you.')
-      window.history.replaceState({}, '', '/cart')
+      setNotice(arabic ? 'أُلغي الدفع. المنتجات ما زالت في سلتك.' : 'Payment was cancelled. Your cart is still waiting for you.')
+      window.history.replaceState({}, '', arabic ? '/ar/cart' : '/cart')
       setView('cart')
       window.setTimeout(() => setNotice(''), 3500)
     }
   }, [setCart])
 
   function openProduct(product: Product) {
-    setActiveProduct(product)
-    setSelectedSize(product.sizes[0])
-    setSelectedQuantity(1)
+    window.history.pushState({ storefrontProduct: true }, '', storefrontPath(language, product.id))
+    setProductId(product.id)
+  }
+
+  function closeProduct() {
+    setProductId(null)
+    if (window.history.state?.storefrontProduct) {
+      window.history.back()
+    } else {
+      window.history.replaceState({}, '', storefrontPath(language))
+    }
   }
 
   function addToCart(productId: string, size: SizeOption, quantity: number) {
@@ -203,8 +252,8 @@ export default function App() {
       const found = current.find(line => line.productId === productId && sizeKey(line.size) === sizeKey(size))
       return found ? current.map(line => line === found ? { ...line, quantity: line.quantity + quantity } : line) : [...current, { productId, size, quantity }]
     })
-    setNotice('Added to your collection')
-    setActiveProduct(null)
+    setNotice(language === 'ar' ? 'تمت إضافة المنتج إلى السلة' : 'Added to your collection')
+    closeProduct()
     window.setTimeout(() => setNotice(''), 2500)
   }
 
@@ -228,7 +277,7 @@ export default function App() {
     setCheckoutBusy(true)
     setCheckoutError('')
     try {
-      const checkout = await apiJson<{ url?: string; orderId?: string }>('/api/checkout/session', { method: 'POST', body: JSON.stringify({ customer, lines: cart, paymentMethod }) })
+      const checkout = await apiJson<{ url?: string; orderId?: string }>('/api/checkout/session', { method: 'POST', body: JSON.stringify({ customer, lines: cart, paymentMethod, language }) })
       if (checkout.url) window.location.assign(checkout.url)
       else if (checkout.orderId) {
         setCashOrderId(checkout.orderId)
@@ -294,21 +343,21 @@ export default function App() {
       {view === 'products' && <ProductsAdminV2 products={products} categories={categories} onSave={saveProduct} onDelete={deleteProduct} onSaveCategory={saveCategory} onDeleteCategory={deleteCategory} />}
       {view === 'accountant' && accountantEnabled && <AccountantTest products={products} />}
     </AdminShell> : <>
-      <Header view={view} cartCount={cartCount} adminMode={adminMode} onNavigate={navigate} />
-      {view === 'shop' && <Shop products={activeProducts} categories={categories} onProduct={openProduct} onNavigate={navigate} />}
-      {view === 'cart' && <Cart products={products} categories={categories} cart={cart} total={cartTotal} onUpdate={updateLine} onNavigate={navigate} onSubmit={submitOrder} busy={checkoutBusy} error={checkoutError} cashOrderId={cashOrderId} />}
+      <Header view={view} language={language} cartCount={cartCount} adminMode={adminMode} onNavigate={navigate} />
+      {view === 'shop' && <Shop products={activeProducts} categories={categories} language={language} onProduct={openProduct} onNavigate={navigate} />}
+      {view === 'cart' && <Cart products={products} categories={categories} language={language} cart={cart} total={cartTotal} onUpdate={updateLine} onNavigate={navigate} onSubmit={submitOrder} busy={checkoutBusy} error={checkoutError} cashOrderId={cashOrderId} />}
       {view === 'admin' && !adminMode && <AdminLocked onSignIn={() => { setAuthError(''); setShowLogin(true) }} />}
       {(view === 'orders' || view === 'products' || view === 'accountant') && !adminMode && <AdminRouteGuard onNavigate={navigate} />}
     </>}
     {showLogin && view === 'admin' && <AdminLogin onClose={() => setShowLogin(false)} onLogin={loginAdmin} error={authError} />}
-    {activeProduct && <ProductModal product={activeProduct} categories={categories} selectedSize={selectedSize} selectedQuantity={selectedQuantity} onSize={setSelectedSize} onQuantity={setSelectedQuantity} onClose={() => setActiveProduct(null)} onAdd={() => addToCart(activeProduct.id, selectedSize, selectedQuantity)} />}
+    {activeProduct && <ProductModal key={activeProduct.id} product={activeProduct} categories={categories} language={language} onClose={closeProduct} onAdd={(size, quantity) => addToCart(activeProduct.id, size, quantity)} />}
     {notice && <div className="toast"><span className="toast-icon">{icon('check')}</span>{notice}</div>}
   </div>
 }
 
 const prefersReducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-function Header({ view, cartCount, adminMode, onNavigate }: { view: View; cartCount: number; adminMode: boolean; onNavigate: (view: View) => void }) {
+function Header({ view, language, cartCount, adminMode, onNavigate }: { view: View; language: StorefrontLanguage; cartCount: number; adminMode: boolean; onNavigate: (view: View) => void }) {
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40)
@@ -320,68 +369,69 @@ function Header({ view, cartCount, adminMode, onNavigate }: { view: View; cartCo
     else { onNavigate('shop'); window.setTimeout(() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' }), 120) }
   }
   return <header className={scrolled ? 'site-header scrolled' : 'site-header'}>
-    <button className="brand" onClick={() => onNavigate('shop')} aria-label="Go to Fragrance Land home"><img src={logo} alt="Fragrance Land" /></button>
+    <button className="brand" onClick={() => onNavigate('shop')} aria-label={storefrontCopy[language].home}><img src={logo} alt={storefrontCopy[language].brand} /></button>
     <nav className="main-nav" aria-label="Primary">
-      <button className="nav-link hide-sm" onClick={goCollection}>Shop perfumes</button>
+      <button className="nav-link hide-sm" onClick={goCollection}>{storefrontCopy[language].shop}</button>
       {adminMode && <button className="nav-link studio-link" onClick={() => onNavigate('orders')}>{icon('sparkle')}<span>Studio</span></button>}
-      <button className={view === 'cart' ? 'cart-pill active' : 'cart-pill'} onClick={() => onNavigate('cart')} aria-label={`Your cart, ${cartCount} items`}>{icon('bag')}<span className="cart-label">Cart</span><span className="cart-count">{cartCount}</span></button>
+      <button className={view === 'cart' ? 'cart-pill active' : 'cart-pill'} onClick={() => onNavigate('cart')} aria-label={`${storefrontCopy[language].cart} (${cartCount})`}>{icon('bag')}<span className="cart-label">{language === 'ar' ? 'السلة' : 'Cart'}</span><span className="cart-count">{cartCount}</span></button>
     </nav>
   </header>
 }
 
-function Shop({ products, categories, onProduct, onNavigate }: { products: Product[]; categories: Category[]; onProduct: (product: Product) => void; onNavigate: (view: View) => void }) {
+function Shop({ products, categories, language, onProduct, onNavigate }: { products: Product[]; categories: Category[]; language: StorefrontLanguage; onProduct: (product: Product) => void; onNavigate: (view: View) => void }) {
+  const copy = storefrontCopy[language]
+  const arabic = language === 'ar'
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('all')
   const visibleCategories = categories.filter(item => products.some(product => product.category === item.id))
-  const filtered = products.filter(product => (category === 'all' || product.category === category) && `${product.name} ${product.subtitle} ${product.notes.join(' ')}`.toLowerCase().includes(query.toLowerCase()))
+  const filtered = products.filter(product => (category === 'all' || product.category === category) && `${product.name} ${product.subtitle} ${storefrontProductSubtitle(product, language)} ${storefrontCategory(product, categories, language)} ${product.notes.join(' ')}`.toLowerCase().includes(query.toLowerCase()))
   useReveal()
   return <main className="shop">
-    <section className="hero" aria-label="Introduction">
+    <section className="hero" aria-label={copy.brand}>
       <Hero3D />
       <div className="wrap hero-inner">
         <div className="hero-copy">
-          <p className="eyebrow">Fragrance, beautifully composed</p>
-          <h1>Find the scent <em>that feels like you.</em></h1>
-          <p className="hero-description">Thoughtfully blended fragrances for every version of your day. Explore a considered collection of modern signatures.</p>
+          <p className="eyebrow">{copy.brand}</p>
+          <h1>{copy.heading}</h1>
+          <p className="hero-description">{copy.description}</p>
           <div className="cta-row">
-            <button className="button button-glow" onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>Explore the collection {icon('arrow')}</button>
-            <button className="button button-ghost" onClick={() => onNavigate('cart')}>View your cart</button>
+            <button className="button button-glow" onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>{copy.shop} {icon('arrow')}</button>
+            <button className="button button-ghost" onClick={() => onNavigate('cart')}>{copy.cart}</button>
           </div>
+          <LanguageLink language={language} />
         </div>
       </div>
-      <div className="hero-meta"><b>No. 01</b>A little ritual<br />for every day.</div>
       <div className="scroll-hint" aria-hidden="true" />
     </section>
 
     <Marquee categories={visibleCategories} />
 
-    {products.length > 0 && <Signatures products={products.slice(0, 6)} categories={categories} onProduct={onProduct} />}
+    {products.length > 0 && <Signatures products={products.slice(0, 6)} categories={categories} language={language} onProduct={onProduct} />}
 
     <section id="collection" className="collection wrap">
       <div className="section-heading reveal">
-        <div><p className="eyebrow">The collection</p><h2>Made to be <em>remembered.</em></h2></div>
-        <div className="search-field">{icon('search')}<input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by scent or note" aria-label="Search products" /></div>
+        <div><p className="eyebrow">{copy.collection}</p><h2>{copy.subheading}</h2></div>
+        <div className="search-field">{icon('search')}<input value={query} onChange={event => setQuery(event.target.value)} placeholder={copy.search} aria-label={copy.search} /></div>
       </div>
-      <div className="category-tabs" role="group" aria-label="Filter by category">
-        <button className={category === 'all' ? 'category-tab active' : 'category-tab'} aria-pressed={category === 'all'} onClick={() => setCategory('all')}>All <span dir="rtl">الكل</span></button>
-        {visibleCategories.map(item => <button key={item.id} className={category === item.id ? 'category-tab active' : 'category-tab'} aria-pressed={category === item.id} onClick={() => setCategory(item.id)}>{item.nameEn} <span dir="rtl">{item.nameAr}</span></button>)}
+      <div className="category-tabs" role="group" aria-label={copy.filter}>
+        <button className={category === 'all' ? 'category-tab active' : 'category-tab'} aria-pressed={category === 'all'} onClick={() => setCategory('all')}>{arabic ? 'الكل' : 'All'}</button>
+        {visibleCategories.map(item => <button key={item.id} className={category === item.id ? 'category-tab active' : 'category-tab'} aria-pressed={category === item.id} onClick={() => setCategory(item.id)}>{arabic ? item.nameAr : item.nameEn}</button>)}
       </div>
-      <div className="product-grid">{filtered.map(product => <ProductCard key={product.id} product={product} categoryText={categoryLabel(product.category, categories)} onClick={() => onProduct(product)} />)}</div>
-      {!filtered.length && <div className="empty-state"><span>{icon('sparkle')}</span><h3>{products.length ? 'No scents found.' : 'The collection is being prepared.'}</h3><p>{products.length ? 'Try a different name, note or category.' : 'New fragrances will appear here as the admin adds them.'}</p></div>}
+      <div className="product-grid">{filtered.map(product => <ProductCard key={product.id} product={product} categoryText={storefrontCategory(product, categories, language)} language={language} onClick={() => onProduct(product)} />)}</div>
+      {!filtered.length && <div className="empty-state"><span>{icon('sparkle')}</span><h3>{products.length ? copy.none : copy.empty}</h3>{products.length > 0 && <p>{copy.clear}</p>}</div>}
     </section>
 
-    <Anatomy />
+    <Anatomy language={language} />
 
     <section className="brand-story" aria-labelledby="story-title">
       <div className="story-orb" aria-hidden="true" />
       <div className="wrap reveal">
-        <p className="eyebrow">The Fragrance Land point of view</p>
-        <h2 id="story-title">Small rituals.<br /><em>Beautifully yours.</em></h2>
-        <p>We believe fragrance should feel personal, never precious. Every blend is made to meet you where you are — and stay with you a little longer.</p>
-        <button className="button button-glow" onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>Shop perfumes {icon('arrow')}</button>
+        <h2 id="story-title">{copy.shipping}</h2>
+        <p>{copy.shippingDetails}</p>
+        <button className="button button-glow" onClick={() => document.getElementById('collection')?.scrollIntoView({ behavior: 'smooth' })}>{copy.shop} {icon('arrow')}</button>
       </div>
     </section>
-    <Footer />
+    <Footer language={language} />
   </main>
 }
 
@@ -405,7 +455,8 @@ function Marquee({ categories }: { categories: Category[] }) {
 }
 
 /** 3D coverflow of signature scents — adapted from the 21st.dev "3D Coverflow Carousel". */
-function Signatures({ products, categories, onProduct }: { products: Product[]; categories: Category[]; onProduct: (product: Product) => void }) {
+function Signatures({ products, categories, language, onProduct }: { products: Product[]; categories: Category[]; language: StorefrontLanguage; onProduct: (product: Product) => void }) {
+  const copy = storefrontCopy[language]
   const [current, setCurrent] = useState(0)
   const hovering = useRef(false)
   const touchX = useRef(0)
@@ -428,24 +479,24 @@ function Signatures({ products, categories, onProduct }: { products: Product[]; 
     return { transform: 'translateX(0) scale(.4)', opacity: 0, zIndex: 0, pointerEvents: 'none' }
   }
 
-  return <section className="signatures" aria-roledescription="carousel" aria-label="Signature scents"
+  return <section className="signatures" aria-roledescription="carousel" aria-label={copy.signatures}
     onPointerEnter={() => { hovering.current = true }} onPointerLeave={() => { hovering.current = false }}
     onKeyDown={event => { if (event.key === 'ArrowLeft') go(current - 1); if (event.key === 'ArrowRight') go(current + 1) }}>
     <div className="cf-ambience" aria-hidden="true">{products.map((product, index) => <img key={product.id} src={product.images[0]} alt="" className={index === current ? 'on' : ''} />)}</div>
-    <div className="wrap reveal"><div className="cf-label"><i /><p className="eyebrow">Signatures</p><i /></div><h2>Our signature <em>scents.</em></h2></div>
+    <div className="wrap reveal"><h2>{copy.signatures}</h2></div>
     <div className="cf-stage" onTouchStart={event => { touchX.current = event.touches[0].clientX }} onTouchEnd={event => { const delta = event.changedTouches[0].clientX - touchX.current; if (Math.abs(delta) > 45) go(current + (delta < 0 ? 1 : -1)) }}>
       {products.map((product, index) => {
         const isCurrent = index === current
         return <div key={product.id} className={isCurrent ? 'cf-item current' : 'cf-item'} style={slideStyle(index)} role="group" aria-roledescription="slide" aria-label={`${index + 1} of ${total}: ${product.name}`} aria-hidden={!isCurrent} onClick={() => { if (!isCurrent) go(index) }}>
           <img src={product.images[0]} alt={product.name} />
           <div className="cf-body">
-            <span className="cf-tag">{categoryLabel(product.category, categories)}</span>
+            <span className="cf-tag">{storefrontCategory(product, categories, language)}</span>
             <div>
               <h3>{product.name}</h3>
               <div className="cf-rule" />
-              <p>{product.subtitle}</p>
-              <div className="cf-price">{priceMarkup(product)}</div>
-              <button className="button button-glow" tabIndex={isCurrent ? 0 : -1} onClick={event => { event.stopPropagation(); onProduct(product) }}>{product.stock < 1 ? 'View details' : 'Choose size'} {icon('arrow')}</button>
+              <p dir="auto">{storefrontProductSubtitle(product, language)}</p>
+              <div className="cf-price" dir="ltr">{priceMarkup(product)}</div>
+              <a className="button button-glow" href={storefrontPath(language, product.id)} tabIndex={isCurrent ? 0 : -1} onClick={event => { event.stopPropagation(); followProduct(event, () => onProduct(product)) }}>{product.stock < 1 ? copy.details : copy.choose} {icon('arrow')}</a>
             </div>
           </div>
         </div>
@@ -459,7 +510,17 @@ function Signatures({ products, categories, onProduct }: { products: Product[]; 
   </section>
 }
 
-function Anatomy() {
+function Anatomy({ language }: { language: StorefrontLanguage }) {
+  const arabic = language === 'ar'
+  const layers = arabic ? [
+    ['المقدمة', 'الانطباع الأول، نفحات مشرقة تظهر عند وضع العطر.'],
+    ['القلب', 'طابع العطر الذي يتكشّف بعد هدوء النفحات الأولى.'],
+    ['القاعدة', 'أعمق النفحات وأكثرها بقاءً.'],
+  ] : [
+    ['Top', 'The first impression — bright, fleeting, the moment you say hello.'],
+    ['Heart', 'The character that unfolds as the first notes settle on your skin.'],
+    ['Base', 'What stays — warm, deep, and remembered long after you leave the room.'],
+  ]
   const stage = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = stage.current
@@ -475,24 +536,22 @@ function Anatomy() {
   }, [])
   return <section className="anatomy" aria-labelledby="anatomy-title">
     <div className="wrap anatomy-grid">
-      <div className="layers-stage" ref={stage} aria-hidden="true"><div className="layers"><div className="layer l3"><span>Base</span></div><div className="layer l2"><span>Heart</span></div><div className="layer l1"><span>Top</span></div></div></div>
+      <div className="layers-stage" ref={stage} aria-hidden="true"><div className="layers"><div className="layer l3"><span>{layers[2][0]}</span></div><div className="layer l2"><span>{layers[1][0]}</span></div><div className="layer l1"><span>{layers[0][0]}</span></div></div></div>
       <div className="reveal">
-        <p className="eyebrow">The anatomy of a scent</p>
-        <h2 id="anatomy-title">Composed in <em>layers.</em></h2>
+        <h2 id="anatomy-title">{arabic ? 'طبقات العطر' : <>Composed in <em>layers.</em></>}</h2>
         <div className="steps">
-          <div className="step"><b>01</b><div><h4>Top</h4><p>The first impression — bright, fleeting, the moment you say hello.</p></div></div>
-          <div className="step"><b>02</b><div><h4>Heart</h4><p>The character that unfolds as the first notes settle on your skin.</p></div></div>
-          <div className="step"><b>03</b><div><h4>Base</h4><p>What stays — warm, deep, and remembered long after you leave the room.</p></div></div>
+          {layers.map(([name, description], index) => <div className="step" key={name}><b>0{index + 1}</b><div><h4>{name}</h4><p>{description}</p></div></div>)}
         </div>
       </div>
     </div>
   </section>
 }
 
-function ProductCard({ product, categoryText, onClick }: { product: Product; categoryText: string; onClick: () => void }) {
-  const card = useRef<HTMLButtonElement>(null)
+function ProductCard({ product, categoryText, language, onClick }: { product: Product; categoryText: string; language: StorefrontLanguage; onClick: () => void }) {
+  const copy = storefrontCopy[language]
+  const card = useRef<HTMLAnchorElement>(null)
   const canTilt = typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches && !prefersReducedMotion()
-  function onMove(event: ReactPointerEvent<HTMLButtonElement>) {
+  function onMove(event: ReactPointerEvent<HTMLAnchorElement>) {
     const element = card.current
     if (!element || !canTilt) return
     const rect = element.getBoundingClientRect()
@@ -508,16 +567,16 @@ function ProductCard({ product, categoryText, onClick }: { product: Product; cat
     if (!element) return
     element.classList.remove('tilting'); element.style.setProperty('--rx', '0deg'); element.style.setProperty('--ry', '0deg')
   }
-  return <button ref={card} className="product-card reveal" onClick={onClick} onPointerMove={onMove} onPointerLeave={onLeave}>
+  return <a ref={card} className="product-card reveal" href={storefrontPath(language, product.id)} onClick={event => followProduct(event, onClick)} onPointerMove={onMove} onPointerLeave={onLeave}>
     <div className="product-visual" style={{ '--accent': product.accent } as CSSProperties}>
       <img src={product.images[0]} alt={product.name} loading="lazy" />
       <span className="product-tag">{categoryText}</span>
       {product.discountPercent > 0 && <span className="discount-badge">-{product.discountPercent}%</span>}
-      {product.stock < 1 && <span className="soldout-badge">Sold out</span>}
-      <span className="quick-view">Quick view {icon('arrow')}</span>
+      {product.stock < 1 && <span className="soldout-badge">{copy.soldOut}</span>}
+      <span className="quick-view">{copy.details} {icon('arrow')}</span>
     </div>
-    <div className="product-card-meta"><div><h3>{product.name}</h3><p>{product.subtitle}</p></div><strong className={product.discountPercent > 0 ? 'has-sale' : ''}>{priceMarkup(product)}</strong></div>
-  </button>
+    <div className="product-card-meta"><div><h3 dir="auto">{product.name}</h3><p dir="auto">{storefrontProductSubtitle(product, language)}</p></div><strong dir="ltr" className={product.discountPercent > 0 ? 'has-sale' : ''}>{priceMarkup(product)}</strong></div>
+  </a>
 }
 
 function AdminShell({ view, accountantEnabled, pendingCount, onNavigate, onLogout, children }: { view: View; accountantEnabled: boolean; pendingCount: number; onNavigate: (view: View) => void; onLogout: () => void; children: ReactNode }) {
@@ -542,7 +601,10 @@ function AdminShell({ view, accountantEnabled, pendingCount, onNavigate, onLogou
   </div>
 }
 
-function ProductModal({ product, categories, selectedSize, selectedQuantity, onSize, onQuantity, onClose, onAdd }: { product: Product; categories: Category[]; selectedSize: SizeOption; selectedQuantity: number; onSize: (size: SizeOption) => void; onQuantity: (quantity: number) => void; onClose: () => void; onAdd: () => void }) {
+function ProductModal({ product, categories, language, onClose, onAdd }: { product: Product; categories: Category[]; language: StorefrontLanguage; onClose: () => void; onAdd: (size: SizeOption, quantity: number) => void }) {
+  const copy = storefrontCopy[language]
+  const [selectedSize, setSelectedSize] = useState(product.sizes[0])
+  const [selectedQuantity, setSelectedQuantity] = useState(1)
   const dialog = useRef<HTMLDialogElement>(null)
   const [imageIndex, setImageIndex] = useState(0)
   const images = [...new Set(product.images)]
@@ -556,96 +618,99 @@ function ProductModal({ product, categories, selectedSize, selectedQuantity, onS
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => { if (event.target === event.currentTarget) onClose() }}>
     <div className="product-modal">
-      <button className="modal-close" onClick={onClose} aria-label="Close product details">{icon('close')}</button>
+      <button className="modal-close" onClick={onClose} aria-label={copy.close}>{icon('close')}</button>
       <div className="modal-gallery">
         <img src={images[imageIndex]} alt={product.name} />
         {images.length > 1 && <div className="gallery-dots">{images.map((src, index) =>
           <button key={src} onClick={() => setImageIndex(index)} aria-label={`Show image ${index + 1}`} aria-pressed={index === imageIndex} />)}</div>}
       </div>
       <div className="modal-content">
-        <p className="eyebrow">{categoryLabel(product.category, categories)}</p>
-        <h2>{product.name}</h2><p className="modal-subtitle">{product.subtitle}</p><p className="modal-description">{product.description}</p>
-        {product.notes.length > 0 && <div className="notes"><p className="label">Fragrance notes</p><div>{product.notes.map(note => <span key={note}>{note}</span>)}</div></div>}
-        <div className="modal-option"><p className="label">Size</p><div className="size-options">{product.sizes.map(size =>
-          <button key={sizeKey(size)} className={sizeKey(selectedSize) === sizeKey(size) ? 'size-option active' : 'size-option'} onClick={() => onSize(size)} aria-pressed={sizeKey(selectedSize) === sizeKey(size)}>{sizeLabel(size)}</button>)}</div></div>
+        <p className="eyebrow">{storefrontCategory(product, categories, language)}</p>
+        <h2 dir="auto">{product.name}</h2><p className="modal-subtitle" dir="auto">{storefrontProductSubtitle(product, language)}</p><p className="modal-description" dir="auto">{product.description}</p>
+        {product.notes.length > 0 && <div className="notes"><p className="label">{copy.notes}</p><div>{product.notes.map(note => <span key={note}>{note}</span>)}</div></div>}
+        <div className="modal-option"><p className="label">{copy.size}</p><div className="size-options">{product.sizes.map(size =>
+          <button key={sizeKey(size)} className={sizeKey(selectedSize) === sizeKey(size) ? 'size-option active' : 'size-option'} onClick={() => setSelectedSize(size)} aria-pressed={sizeKey(selectedSize) === sizeKey(size)}>{sizeLabel(size)}</button>)}</div></div>
         <div className="modal-buy">
           {product.stock > 0 && <div className="quantity-control">
-            <button disabled={selectedQuantity <= 1} onClick={() => onQuantity(selectedQuantity - 1)} aria-label="Decrease quantity">{icon('minus')}</button>
+            <button disabled={selectedQuantity <= 1} onClick={() => setSelectedQuantity(selectedQuantity - 1)} aria-label="Decrease quantity">{icon('minus')}</button>
             <span>{selectedQuantity}</span>
-            <button disabled={selectedQuantity >= product.stock} onClick={() => onQuantity(selectedQuantity + 1)} aria-label="Increase quantity">{icon('plus')}</button>
+            <button disabled={selectedQuantity >= product.stock} onClick={() => setSelectedQuantity(selectedQuantity + 1)} aria-label="Increase quantity">{icon('plus')}</button>
           </div>}
-          <button className="button button-dark add-button" disabled={product.stock < 1} onClick={onAdd}>{product.stock < 1 ? 'Sold out' : <>Add to cart <span>{priceMarkup(product, selectedQuantity)}</span></>}</button>
+          <button className="button button-dark add-button" disabled={product.stock < 1 || !selectedSize} onClick={() => onAdd(selectedSize, selectedQuantity)}>{product.stock < 1 ? copy.soldOut : <>{copy.add} <span dir="ltr">{priceMarkup(product, selectedQuantity)}</span></>}</button>
         </div>
       </div>
     </div>
   </dialog>
 }
 
-function Cart({ products, categories, cart, total, onUpdate, onNavigate, onSubmit, busy, error, cashOrderId }: {
-  products: Product[]; categories: Category[]; cart: CartLine[]; total: number
+function Cart({ products, categories, language, cart, total, onUpdate, onNavigate, onSubmit, busy, error, cashOrderId }: {
+  products: Product[]; categories: Category[]; language: StorefrontLanguage; cart: CartLine[]; total: number
   onUpdate: (line: CartLine, quantity: number) => void
   onNavigate: (view: View) => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   busy: boolean; error: string; cashOrderId: string
 }) {
+  const t = (english: string, arabic: string) => language === 'ar' ? arabic : english
+  const cashMessage = t('We’ll contact you to arrange cash payment and delivery.', 'سنتواصل معك لترتيب الدفع نقداً والتوصيل.')
+  const title = t('Your cart', 'سلة التسوّق')
   const [country, setCountry] = useState('AE')
   const [payment, setPayment] = useState('Card')
   const isCash = country === 'OTHER' && payment === 'Cash'
   const shipping = shippingFeeForCountry(country)
 
   if (!cart.length) return <main className="page-wrap">
-    <div className="page-intro"><h1>{cashOrderId ? 'Order received' : 'Your cart'}</h1></div>
+    <div className="page-intro"><h1>{cashOrderId ? t('Order received', 'تم استلام الطلب') : title}</h1></div>
     <div className="empty-cart">
       <div className="empty-cart-mark">{icon(cashOrderId ? 'check' : 'bag')}</div>
-      <h2>{cashOrderId || 'Your cart is empty'}</h2>
-      <p>{cashOrderId ? 'We’ll contact you to arrange cash payment and delivery.' : 'Browse the collection to find your next fragrance.'}</p>
-      <button className="button button-dark" onClick={() => onNavigate('shop')}>Explore perfumes {icon('arrow')}</button>
+      <h2>{cashOrderId || t('Your cart is empty', 'سلتك فارغة')}</h2>
+      <p>{cashOrderId ? cashMessage : t('Browse the collection to find your next fragrance.', 'تصفّح المجموعة لاكتشاف عطرك القادم.')}</p>
+      <button className="button button-dark" onClick={() => onNavigate('shop')}>{storefrontCopy[language].shop} {icon('arrow')}</button>
     </div>
   </main>
 
   return <main className="page-wrap">
-    <div className="page-intro"><h1>Your cart</h1></div>
+    <div className="page-intro"><h1>{title}</h1></div>
     <div className="cart-layout">
       <section className="cart-lines">
-        <div className="cart-section-title"><h2>Selected scents</h2><span>{cart.reduce((sum, line) => sum + line.quantity, 0)} items</span></div>
+        <div className="cart-section-title"><h2>{t('Selected scents', 'المنتجات المختارة')}</h2><span>{cart.reduce((sum, line) => sum + line.quantity, 0)} {t('items', 'منتجات')}</span></div>
         {cart.map(line => {
           const product = products.find(item => item.id === line.productId)
           if (!product) return null
           return <div className="cart-line" key={`${line.productId}-${sizeKey(line.size)}`}>
             <img src={product.images[0]} alt={product.name} />
-            <div className="cart-line-info"><p className="eyebrow">{categoryLabel(product.category, categories)}</p><h3>{product.name}</h3><p>{sizeLabel(line.size)} · {money(productPrice(product))}</p></div>
+            <div className="cart-line-info"><p className="eyebrow">{storefrontCategory(product, categories, language)}</p><h3 dir="auto">{product.name}</h3><p dir="ltr">{sizeLabel(line.size)} · {money(productPrice(product))}</p></div>
             <div className="quantity-control"><button disabled={busy || line.quantity <= 1} onClick={() => onUpdate(line, line.quantity - 1)} aria-label={`Decrease ${product.name} quantity`}>{icon('minus')}</button><span>{line.quantity}</span><button disabled={busy} onClick={() => onUpdate(line, line.quantity + 1)} aria-label={`Increase ${product.name} quantity`}>{icon('plus')}</button></div>
             <strong>{priceMarkup(product, line.quantity)}</strong>
-            <button className="remove-button" disabled={busy} onClick={() => onUpdate(line, 0)} aria-label={`Remove ${product.name}`}>Remove</button>
+            <button className="remove-button" disabled={busy} onClick={() => onUpdate(line, 0)} aria-label={`Remove ${product.name}`}>{t('Remove', 'إزالة')}</button>
           </div>
         })}
-        <button className="text-button back-button" onClick={() => onNavigate('shop')}>← Continue shopping</button>
+        <button className="text-button back-button" onClick={() => onNavigate('shop')}>{t('← Continue shopping', 'متابعة التسوّق →')}</button>
       </section>
       <section className="checkout-card">
         <form onSubmit={onSubmit}>
           <fieldset className="checkout-fields" disabled={busy}>
-            <div className="checkout-title"><h2>Delivery details</h2></div>
-            <label>Delivery region<select required name="country" value={country} onChange={event => { setCountry(event.target.value); setPayment('Card') }}>
-              <option value="AE">United Arab Emirates</option><option value="OTHER">Outside UAE</option>
+            <div className="checkout-title"><h2>{t('Delivery details', 'تفاصيل التوصيل')}</h2></div>
+            <label>{t('Delivery region', 'منطقة التوصيل')}<select required name="country" value={country} onChange={event => { setCountry(event.target.value); setPayment('Card') }}>
+              <option value="AE">{t('United Arab Emirates', 'الإمارات العربية المتحدة')}</option><option value="OTHER">{t('Outside UAE', 'خارج الإمارات')}</option>
             </select></label>
-            {country === 'OTHER' && <label>Destination country<input required name="countryName" maxLength={100} autoComplete="country-name" placeholder="Enter your country" /></label>}
-            <label>Full name<input required name="name" maxLength={120} autoComplete="name" placeholder="Your name" /></label>
-            <label>Phone<input required type="tel" name="phone" maxLength={40} autoComplete="tel" placeholder={country === 'AE' ? '+971' : 'Include your country code'} /></label>
-            <label>Full address<textarea required name="address" maxLength={240} autoComplete="street-address" placeholder="Building, street, area, city" /></label>
-            <label>Email address <span className="optional">optional</span><input type="email" name="email" maxLength={254} autoComplete="email" placeholder="you@example.com" /></label>
-            <label>Delivery notes <span className="optional">optional</span><textarea name="notes" maxLength={1000} /></label>
-            {country === 'OTHER' && <label>Payment method<select name="paymentMethod" value={payment} onChange={event => setPayment(event.target.value)}>
-              <option value="Card">Card via Stripe</option><option value="Cash">Cash · arrange with us</option>
+            {country === 'OTHER' && <label>{t('Destination country', 'دولة التوصيل')}<input required name="countryName" maxLength={100} autoComplete="country-name" /></label>}
+            <label>{t('Full name', 'الاسم الكامل')}<input required name="name" maxLength={120} autoComplete="name" /></label>
+            <label>{t('Phone', 'رقم الهاتف')}<input required type="tel" name="phone" maxLength={40} autoComplete="tel" dir="ltr" placeholder={country === 'AE' ? '+971' : t('Include your country code', 'أضف رمز الدولة')} /></label>
+            <label>{t('Full address', 'العنوان الكامل')}<textarea required name="address" maxLength={240} autoComplete="street-address" placeholder={t('Building, street, area, city', 'المبنى، الشارع، المنطقة، المدينة')} /></label>
+            <label>{t('Email address', 'البريد الإلكتروني')} <span className="optional">{t('optional', 'اختياري')}</span><input type="email" name="email" maxLength={254} autoComplete="email" dir="ltr" /></label>
+            <label>{t('Delivery notes', 'ملاحظات التوصيل')} <span className="optional">{t('optional', 'اختياري')}</span><textarea name="notes" maxLength={1000} /></label>
+            {country === 'OTHER' && <label>{t('Payment method', 'طريقة الدفع')}<select name="paymentMethod" value={payment} onChange={event => setPayment(event.target.value)}>
+              <option value="Card">{t('Card via Stripe', 'بطاقة عبر Stripe')}</option><option value="Cash">{t('Cash · arrange with us', 'نقداً بالتنسيق معنا')}</option>
             </select></label>}
           </fieldset>
           <div className="checkout-summary" aria-live="polite">
-            <div><span>Products</span><strong>{money(total)}</strong></div>
-            <div><span>Delivery</span><strong>{money(shipping)}</strong></div>
-            <div className="total-row"><span>Order total</span><strong>{money(total + shipping)}</strong></div>
+            <div><span>{t('Products', 'المنتجات')}</span><strong dir="ltr">{money(total)}</strong></div>
+            <div><span>{t('Delivery', 'التوصيل')}</span><strong dir="ltr">{money(shipping)}</strong></div>
+            <div className="total-row"><span>{t('Order total', 'إجمالي الطلب')}</span><strong dir="ltr">{money(total + shipping)}</strong></div>
           </div>
           {error && <p className="field-error" role="alert">{error}</p>}
-          <button className="button button-dark full-button" disabled={busy} type="submit">{busy ? 'Processing…' : isCash ? 'Place cash order' : 'Continue to secure payment'} {icon('arrow')}</button>
-          <p className="secure-note">{isCash ? 'We’ll contact you to arrange cash payment and delivery.' : 'Secure payment powered by Stripe.'}</p>
+          <button className="button button-dark full-button" disabled={busy} type="submit">{busy ? t('Processing…', 'جارٍ المعالجة…') : isCash ? t('Place cash order', 'تأكيد الطلب النقدي') : t('Continue to secure payment', 'المتابعة إلى الدفع الآمن')} {icon('arrow')}</button>
+          <p className="secure-note">{isCash ? cashMessage : t('Secure payment powered by Stripe.', 'دفع آمن عبر Stripe.')}</p>
         </form>
       </section>
     </div>
@@ -732,4 +797,16 @@ function OrderDetails({ order, products, onClose, onCashPayment, saving }: { ord
 function AdminLocked({ onSignIn }: { onSignIn: () => void }) { return <main className="admin-locked page-wrap"><div className="locked-mark">{icon('sparkle')}</div><p className="eyebrow">Private studio / Admin</p><h1>Welcome <em>back.</em></h1><p>Sign in to manage orders, inventory and product images.</p><button className="button button-dark" onClick={onSignIn}>Sign in to admin {icon('arrow')}</button></main> }
 function AdminRouteGuard({ onNavigate }: { onNavigate: (view: View) => void }) { return <main className="admin-locked page-wrap"><div className="locked-mark">{icon('sparkle')}</div><p className="eyebrow">Private studio</p><h1>This area is <em>private.</em></h1><p>Admin sign in is available only from the private admin page.</p><button className="button button-dark" onClick={() => onNavigate('admin')}>Go to admin sign in {icon('arrow')}</button></main> }
 function AdminLogin({ onClose, onLogin, error }: { onClose: () => void; onLogin: (email: string, password: string) => Promise<void>; error: string }) { const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [busy, setBusy] = useState(false); async function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy(true); await onLogin(email, password); setBusy(false) } return <div className="modal-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && onClose()}><div className="login-card" role="dialog" aria-modal="true" aria-label="Admin sign in"><button className="modal-close" onClick={onClose} aria-label="Close admin sign in">{icon('close')}</button><p className="eyebrow">Fragrance Land / Private studio</p><h2>Welcome back.</h2><p className="login-copy">Sign in to manage your catalog and incoming orders.</p><form onSubmit={submit}><label>Email address<input required type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} /></label><label>Password<input required type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>{error && <p className="field-error">{error}</p>}<button className="button button-dark full-button" disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'} {icon('arrow')}</button></form></div></div> }
-function Footer() { return <footer className="site-footer section-wrap"><img src={logo} alt="Fragrance Land" /><p>© 2026 Fragrance Land. Made for beautiful rituals.</p><span>Dubai · UAE</span></footer> }
+function LanguageLink({ language }: { language: StorefrontLanguage }) {
+  const other = language === 'ar' ? 'en' : 'ar'
+  return <a className="language-link" href={storefrontPath(other)} lang={other} hrefLang={other}>{other === 'ar' ? 'العربية' : 'English'}</a>
+}
+
+function Footer({ language }: { language: StorefrontLanguage }) {
+  const copy = storefrontCopy[language]
+  return <footer className="site-footer section-wrap">
+    <img src={logo} alt={copy.brand} />
+    <p>© {new Date().getFullYear()} {copy.brand}</p>
+    <LanguageLink language={language} />
+  </footer>
+}

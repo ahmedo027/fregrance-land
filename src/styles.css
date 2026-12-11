@@ -631,3 +631,28 @@ textarea { min-height: 84px; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
   .reveal { opacity: 1; transform: none; }
 }
+
+/* Storefront language controls and the first HTML shown before the shop loads. */
+.language-link, .seo-shell a { color: var(--amber-2); text-underline-offset: .2em; }
+.language-link { display: inline-flex; align-items: center; min-height: 44px; }
+.language-link[lang="ar"] { font-family: var(--arabic); font-size: 1.2rem; }
+.hero-copy .language-link { margin-block-start: 12px; }
+.product-card, .cf-body .button { text-decoration: none; }
+html[lang="ar"] :is(h1, h2, h3, .eyebrow, .label) { font-family: var(--arabic); letter-spacing: normal; }
+html[lang="ar"] .product-card { text-align: start; }
+html[lang="ar"] .product-card-meta strong { text-align: end; }
+html[lang="ar"] .modal-close { left: 18px; right: auto; }
+.seo-shell { padding-block: clamp(32px, 7vw, 90px); }
+.seo-shell h1 { font-size: clamp(36px, 7vw, 68px); line-height: 1.1; }
+.seo-shell ul { padding-inline-start: 1.25rem; }
+.seo-shell li { margin-block: .7rem; }
+.seo-shell li span { margin-inline-start: 12px; }
+.seo-languages { display: flex; gap: 20px; margin-block-end: 26px; }
+.seo-product { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(20px, 5vw, 66px); max-width: 1000px; }
+.seo-product img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius); }
+.seo-product p { white-space: pre-line; }
+.seo-delivery { margin-block-start: 44px; }
+@media (max-width: 650px) {
+  .seo-product { grid-template-columns: 1fr; }
+  .seo-product img { max-width: 360px; }
+}

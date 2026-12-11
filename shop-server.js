@@ -298,6 +298,15 @@ export async function loadWorkerStore() {
   if (!remoteUpdatedAt) throw new Error('Supabase production store is missing.')
 }
 
+export function getPublicStorefrontCatalog() {
+  return {
+    products: memoryStore.products.filter(product => product.active).map(({
+      id, name, subtitle, description, category, price, stock, images, sizes, notes, discountPercent, active, accent,
+    }) => ({ id, name, subtitle, description, category, price, stock, images, sizes, notes, discountPercent, active, accent })),
+    categories: memoryStore.categories.map(({ id, nameEn, nameAr }) => ({ id, nameEn, nameAr })),
+  }
+}
+
 async function initializeLocalStore() {
   if (supabase) {
     await refreshRemoteStore()
@@ -724,6 +733,7 @@ async function handleRequest(req, res, attempts, actions) {
       const input = await body(req)
       const customer = normalizeCustomer(input.customer)
       const paymentMethod = input.paymentMethod ?? 'Card'
+      const arabicStorefront = input.language === 'ar'
       if (!['Card', 'Cash'].includes(paymentMethod) || (paymentMethod === 'Cash' && customer.country !== 'OTHER')) {
         return json(res, 400, { error: 'Choose an available payment method for your delivery region.' })
       }
@@ -752,8 +762,8 @@ async function handleRequest(req, res, attempts, actions) {
           line_items: [...lines.map(line => { const product = store.products.find(item => item.id === line.productId); return { price_data: { currency: 'aed', product_data: { name: `${product.name} · ${sizeLabel(line.size)}`, description: product.subtitle }, unit_amount: Math.round(line.price * 100) }, quantity: line.quantity } }), { price_data: { currency: 'aed', product_data: { name: customer.country === 'AE' ? 'Delivery · UAE' : 'Delivery · Outside UAE', description: 'Shipping cost' }, unit_amount: Math.round(shippingFee * 100) }, quantity: 1 }],
           customer_email: customer.email || undefined,
           metadata: { draftId: draft.id },
-          success_url: `${checkoutOrigin(req)}/?payment=success&session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${checkoutOrigin(req)}/cart?payment=cancelled`,
+          success_url: `${checkoutOrigin(req)}${arabicStorefront ? '/ar' : '/'}?payment=success&session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${checkoutOrigin(req)}${arabicStorefront ? '/ar/cart' : '/cart'}?payment=cancelled`,
         })
         draft.sessionId = session.id
         await writeStore(store)

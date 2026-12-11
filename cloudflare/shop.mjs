@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { httpServerHandler } from 'cloudflare:node'
-import { createShopServer, loadWorkerStore } from '../shop-server.js'
+import { createShopServer, getPublicStorefrontCatalog, loadWorkerStore } from '../shop-server.js'
+import { serveStorefront } from './storefront-seo.mjs'
 
 const maxRequestBytes = 12_000_000
 
@@ -41,18 +42,24 @@ export class ShopCoordinator extends DurableObject {
     this.pending = Promise.resolve()
   }
 
-  respond(request) {
+  withStore(operation) {
     const response = this.pending.then(async () => {
-      try {
-        await loadWorkerStore()
-        return await this.app.fetch(request)
-      } catch (error) {
-        console.error('Shop backend unavailable:', error.message)
-        return errorResponse(503, 'The shop is temporarily unavailable. Please try again.')
-      }
+      await loadWorkerStore()
+      return operation()
     })
     this.pending = response.then(() => undefined, () => undefined)
     return response
+  }
+
+  respond(request) {
+    return this.withStore(() => this.app.fetch(request)).catch(error => {
+      console.error('Shop backend unavailable:', error.message)
+      return errorResponse(503, 'The shop is temporarily unavailable. Please try again.')
+    })
+  }
+
+  catalog() {
+    return this.withStore(getPublicStorefrontCatalog)
   }
 }
 
@@ -78,7 +85,7 @@ async function bufferedBody(request) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, context) {
     const url = new URL(request.url)
     if (url.pathname.startsWith('/uploads/')) {
       const filename = url.pathname.slice('/uploads/'.length)
@@ -89,7 +96,7 @@ export default {
       return Response.redirect(new URL(`/storage/v1/object/public/${bucket}/${encodeURIComponent(filename)}`, env.SUPABASE_URL))
     }
     if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(request)
+      return serveStorefront(request, env, context, env.SHOP_COORDINATOR.getByName('fragrance-land'))
     }
     if (env.SHOP_READ_ONLY === 'true' &&
       (request.method !== 'GET' || url.pathname === '/api/checkout/complete')) {
